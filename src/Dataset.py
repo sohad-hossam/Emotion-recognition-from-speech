@@ -1,0 +1,75 @@
+from pathlib import Path
+
+import soundfile as sf
+import torch
+from sklearn.model_selection import train_test_split
+from torch.utils.data import Dataset, Subset
+
+# Emotion code in the file name -> class index
+EMOTION_TO_LABEL = {"ANG": 0, "DIS": 1, "FEA": 2, "HAP": 3, "NEU": 4, "SAD": 5}
+
+
+def label_from_file(audio_file):
+    # File names look like 1001_DFA_ANG_XX.wav; the third part is the emotion.
+    return EMOTION_TO_LABEL[audio_file.stem.split("_")[2]]
+
+
+class CremaDataset(Dataset):
+    def __init__(self, audio_dir):
+        self.files = sorted(audio_dir.glob("*.wav"))
+
+        if not self.files:
+            raise ValueError(f"No WAV files found in {audio_dir}")
+
+        print(f"Found {len(self.files)} WAV files")
+
+        self.sample_rate = sf.info(self.files[0]).samplerate
+
+    def __len__(self):
+        return len(self.files)
+
+    def __getitem__(self, index):
+        current_audio_file = self.files[index]
+
+        waveform, sample_rate = sf.read(
+            current_audio_file,
+            dtype="float32",
+        )
+        if waveform.ndim != 1:
+            raise ValueError(
+                f"Unexpected number of channels in {current_audio_file.name}"
+            )
+
+        if sample_rate != self.sample_rate:
+            raise ValueError(
+                f"Unexpected sample rate in {current_audio_file.name}: {sample_rate}"
+            )
+
+        waveform = torch.from_numpy(waveform)
+
+        return waveform, label_from_file(current_audio_file)
+
+
+def datasetSplitting(processed_dir=Path("CREMA-D/AudioWavProcessed")):
+    dataset = CremaDataset(processed_dir)
+    indices = list(range(len(dataset)))
+    # Labels come from the file names, so no audio has to be loaded here.
+    labels = [label_from_file(f) for f in dataset.files]
+
+    # Cut 1: 80% train+validation / 20% test
+    train_val_idx_list, test_idx_list = train_test_split(indices, test_size=0.2, stratify=labels, random_state=42)
+    # Cut 2: take 10% of all the data out of the 80% for validation
+    train_val_labels = [labels[i] for i in train_val_idx_list]
+    train_idx_list, val_idx_list = train_test_split(train_val_idx_list, test_size=0.125, stratify=train_val_labels, random_state=42)
+
+    train_dataset = Subset(dataset, train_idx_list)
+    validation_dataset = Subset(dataset, val_idx_list)
+    test_dataset = Subset(dataset, test_idx_list)
+
+    print(f"Training: {len(train_dataset)}")
+    print(f"Test: {len(test_dataset)}")
+    print(f"Validation: {len(validation_dataset)}")
+    print(f"Sample rate: {dataset.sample_rate} Hz")
+    print(f"Emotion labels: {EMOTION_TO_LABEL}")
+
+    return train_dataset, validation_dataset, test_dataset
