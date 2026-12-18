@@ -63,9 +63,14 @@ def run_epoch(model, loader, criterion, device, optimizer=None):
 
 
 def train(model, train_loader, val_loader, optimizer, criterion, device,
-          num_epochs=20, checkpoint_path="best_ser_model.pt"):
-    """Train for num_epochs and keep the weights of the epoch with the best validation accuracy."""
+          num_epochs=20, checkpoint_path="best_ser_model.pt", patience=4):
+    """Train for num_epochs and keep the weights of the epoch with the best validation accuracy.
+
+    patience: stop early after this many epochs in a row without a better
+    validation accuracy. None -> always train for num_epochs.
+    """
     best_val_acc = 0.0
+    epochs_without_improvement = 0
     for epoch in range(1, num_epochs + 1):
         train_loss, train_acc, _, _ = run_epoch(model, train_loader, criterion, device, optimizer)
         val_loss, val_acc, _, _ = run_epoch(model, val_loader, criterion, device)
@@ -75,8 +80,14 @@ def train(model, train_loader, val_loader, optimizer, criterion, device,
 
         if val_acc > best_val_acc:
             best_val_acc = val_acc
+            epochs_without_improvement = 0
             torch.save(model.state_dict(), checkpoint_path)
             print(f"  -> saved new best model (val acc {val_acc:.4f})")
+        else:
+            epochs_without_improvement += 1
+            if patience is not None and epochs_without_improvement >= patience:
+                print(f"Early stopping: no improvement for {patience} epochs")
+                break
 
     return best_val_acc
 
