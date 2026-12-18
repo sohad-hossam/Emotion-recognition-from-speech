@@ -4,23 +4,33 @@ from sklearn.metrics import classification_report, confusion_matrix
 from .FeatureExtraction import FeatureExtractor
 
 
-def build_optimizer(model, w2v_lr=1e-5, new_lr=1e-4):
-    """Adam with two learning rates: small for pretrained wav2vec2, larger for the new layers.
+def build_optimizer(model, w2v_lr=1e-5, alex_net_lr=None, new_lr=1e-4, weight_decay=0.01):
+    """AdamW with two learning rates: small for pretrained wav2vec2, larger for the new layers.
 
     The paper does not give the optimizer or learning rates; these are assumptions.
+    AdamW with weight decay 0.01 follows the CA-MSER code (AdamW's default).
     """
     # Freeze wav2vec2's first convolution layers. Its transformer layers are still trained.
     model.w2v.freeze_feature_encoder()
 
-    # Split the weights into two groups: wav2vec2, and everything else.
-    w2v_params = list(model.w2v.parameters())
-    w2v_ids = {id(p) for p in w2v_params}
-    new_params = [p for p in model.parameters() if id(p) not in w2v_ids]
+    # Split the trainable weights into two groups: wav2vec2, and everything else.
+    w2v_ids = {id(p) for p in model.w2v.parameters()}
+    w2v_params = [p for p in model.w2v.parameters() if p.requires_grad]
+    new_params = [p for p in model.parameters() if p.requires_grad and id(p) not in w2v_ids]
 
-    return torch.optim.Adam([
+    groups = [
         {"params": w2v_params, "lr": w2v_lr},
         {"params": new_params, "lr": new_lr},
-    ])
+    ]
+
+    # If pretrained_lr is given, the pretrained AlexNet conv layers get that learning rate.
+    if alex_net_lr is not None:
+        pretrained_ids = {id(p) for p in model.cnn.alexnet.features.parameters()}
+        groups[1]["params"] = [p for p in new_params if id(p) not in pretrained_ids]
+        groups.append({"params": [p for p in new_params if id(p) in pretrained_ids], "lr": alex_net_lr})
+
+    # AdamW applies weight decay separately from the adaptive step (unlike Adam's weight_decay).
+    return torch.optim.AdamW(groups, weight_decay=weight_decay)
 
 
 def run_epoch(model, loader, criterion, device, optimizer=None):
@@ -63,10 +73,10 @@ def train(model, train_loader, val_loader, optimizer, criterion, device,
         print(f"Epoch {epoch:02d} | train loss {train_loss:.4f} acc {train_acc:.4f} "
               f"| val loss {val_loss:.4f} acc {val_acc:.4f}")
 
-        # if val_acc > best_val_acc:
-        #     best_val_acc = val_acc
-        #     torch.save(model.state_dict(), checkpoint_path)
-        #     print(f"  -> saved new best model (val acc {val_acc:.4f})")
+        if val_acc > best_val_acc:
+            best_val_acc = val_acc
+            torch.save(model.state_dict(), checkpoint_path)
+            print(f"  -> saved new best model (val acc {val_acc:.4f})")
 
     return best_val_acc
 
