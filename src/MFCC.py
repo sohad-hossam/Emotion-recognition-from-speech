@@ -6,13 +6,35 @@ class MFCC:
     # The paper reports 16 kHz audio and 40 HTK-style MFCC coefficients.
     SAMPLE_RATE = 16_000
     N_MFCC = 40
-    MFCC_TIME_STEPS = 94
+    NUM_SAMPLES = 48_000  # 3 s at 16 kHz
+
+    # The paper does not specify the MFCC window or hop. Three options:
+    # Librosa defaults (the original setting): 128 ms window, 32 ms hop -> 94 frames.
+    LIBROSA_N_FFT = 2048
+    LIBROSA_HOP_LENGTH = 512
+    # CA-MSER repo: Librosa's default window, 10 ms hop -> 301 frames.
+    REPO_N_FFT = 2048
+    REPO_HOP_LENGTH = 160
+    # Same as the paper's spectrogram: 40 ms window, 10 ms hop -> 301 frames.
+    SPEC_N_FFT = 640
+    SPEC_HOP_LENGTH = 160
+
+    # Setting used by default.
+    N_FFT = SPEC_N_FFT
+    HOP_LENGTH = SPEC_HOP_LENGTH
+
+    @staticmethod
+    def time_steps(hop_length, num_samples=NUM_SAMPLES):
+        # +1 frame because librosa pads both ends (center=True): 48,000 / 160 = 300 -> 301.
+        return 1 + num_samples // hop_length
+
+    MFCC_TIME_STEPS = 1 + NUM_SAMPLES // HOP_LENGTH  # 301 with the default setting
 
     def __init__(self, waveform):
         self.waveform = waveform
 
     @staticmethod
-    def mfcc_collate(batch):
+    def mfcc_collate(batch, n_fft=N_FFT, hop_length=HOP_LENGTH):
         # Each item is expected to be (waveform, label).
         waveforms, labels = zip(*batch)
 
@@ -23,13 +45,15 @@ class MFCC:
             waveform = waveform.squeeze().detach().cpu().numpy()
 
             # Extract 40 MFCCs using the HTK Mel scale.
-            # The paper does not specify the other MFCC extraction settings;
-            # Librosa therefore uses its defaults for those.
+            # Window and hop come from the arguments (see the LIBROSA_ / REPO_ / SPEC_ settings above).
+            # All other settings are Librosa defaults.
             mfccs.append(librosa.feature.mfcc(
                 y=waveform.astype(np.float32),
                 sr=MFCC.SAMPLE_RATE,
                 n_mfcc=MFCC.N_MFCC,
                 htk=True,
+                n_fft=n_fft,
+                hop_length=hop_length,
             ))
 
         return mfccs, labels
