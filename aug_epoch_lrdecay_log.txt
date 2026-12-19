@@ -44,3 +44,12 @@ Epoch 03 | train loss 1.0029 acc 0.6244 | val loss 0.9061 acc 0.6805
   -> saved new best model (val acc 0.6805)
 Epoch 04 | train loss 0.8498 acc 0.6813 | val loss 0.9430 acc 0.6685
   learning rates: [1e-05, 0.0001]
+Epoch 05 | train loss 0.7605 acc 0.7170 | val loss 0.7938 acc 0.7181
+  learning rates: [1e-05, 0.0001]
+  -> saved new best model (val acc 0.7181)
+Epoch 06 | train loss 0.6478 acc 0.7575 | val loss 0.9361 acc 0.7074
+  learning rates: [1e-05, 0.0001]
+Epoch 07 | train loss 0.5749 acc 0.7878 | val loss 0.8569 acc 0.7074
+  learning rates: [5e-06, 5e-05]
+Epoch 08 | train loss 0.4488 acc 0.8410 | val loss 0.8489 acc 0.7141
+  learning rates: [5e-06, 5e-05]

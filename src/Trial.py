@@ -59,7 +59,7 @@ def run_experiment(config_path):
 
     # With augmentation, the training features must be computed again in every epoch.
     train_loader, val_loader, _ = feature_extractor.create_loaders(
-        train_dataset, val_dataset, test_dataset, precompute_train=not augmentation)
+        train_dataset, val_dataset, test_dataset, precompute_train=not augmentation, seed=cfg["seed"])
 
     train(model, train_loader, val_loader, optimizer, nn.CrossEntropyLoss(), device,
           checkpoint_path=checkpoint_path, **cfg["training"])

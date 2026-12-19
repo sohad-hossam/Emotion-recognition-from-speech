@@ -83,19 +83,23 @@ class FeatureExtractor:
         return spec, mfcc.to(device), wave.to(device), y.to(device)
 
     def create_loaders(self, train_dataset, val_dataset, test_dataset, n_freq_bins=200,
-                       precompute_train=True, num_workers=4):
+                       precompute_train=True, num_workers=4, seed=42):
         """Build the loaders. Validation and test features are always computed once and kept in memory.
 
         precompute_train=True:  same for training (fast, but every epoch sees identical data).
         precompute_train=False: training clips are read and processed again every epoch, so random
                                 augmentation differs each time. num_workers processes share the work.
+        seed: fixes the shuffling and (with num_workers > 0) the augmentation, whatever the model is.
         """
+        # Own generator: creating a different model cannot change the shuffling or augmentation.
+        generator = torch.Generator().manual_seed(seed)
         if precompute_train:
-            train_loader = DataLoader(self.precompute(train_dataset, n_freq_bins), batch_size=self.batch_size, shuffle=True, pin_memory=True)
+            train_loader = DataLoader(self.precompute(train_dataset, n_freq_bins), batch_size=self.batch_size, shuffle=True, pin_memory=True,
+                                      generator=generator)
         else:
             train_loader = DataLoader(train_dataset, batch_size=self.batch_size, shuffle=True, pin_memory=True,
                                       collate_fn=self.collate_fn(n_freq_bins, FeatureExtractor.numpy_collate), num_workers=num_workers,
-                                      persistent_workers=num_workers > 0)
+                                      persistent_workers=num_workers > 0, generator=generator)
         val_loader = DataLoader(self.precompute(val_dataset, n_freq_bins), batch_size=self.batch_size, shuffle=False, pin_memory=True)
         test_loader = DataLoader(self.precompute(test_dataset, n_freq_bins), batch_size=self.batch_size, shuffle=False, pin_memory=True)
 
