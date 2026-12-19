@@ -1,3 +1,5 @@
+from functools import partial
+
 import numpy as np
 import torch
 from torch.utils.data import DataLoader, TensorDataset
@@ -7,8 +9,14 @@ from .Spectrogram import Spectrogram
 
 
 class FeatureExtractor:
-    def __init__(self, batch_size=16):
+    def __init__(self, batch_size=16, mfcc_n_fft=MFCC.N_FFT, mfcc_hop_length=MFCC.HOP_LENGTH):
         self.batch_size = batch_size
+        # MFCC window and hop, e.g. MFCC.LIBROSA_N_FFT / MFCC.LIBROSA_HOP_LENGTH for the original
+        # setting, or MFCC.REPO_N_FFT / MFCC.REPO_HOP_LENGTH for the CA-MSER repo's.
+        self.mfcc_n_fft = mfcc_n_fft
+        self.mfcc_hop_length = mfcc_hop_length
+        # Number of MFCC frames; the Bi-LSTM's FC layer must be built with this.
+        self.mfcc_time_steps = MFCC.time_steps(mfcc_hop_length)
 
     @staticmethod
     def standardize(x, dims):
@@ -18,7 +26,7 @@ class FeatureExtractor:
         return (x - x.mean(dim=dims, keepdim=True)) / (x.std(dim=dims, keepdim=True) + 1e-6)
 
     @staticmethod
-    def final_collate(batch):
+    def final_collate(batch, mfcc_n_fft=MFCC.N_FFT, mfcc_hop_length=MFCC.HOP_LENGTH):
         """Returns (spectrogram, mfcc, waveform, label) for the SAME samples."""
         waveforms, labels = zip(*batch)
 
@@ -28,7 +36,7 @@ class FeatureExtractor:
         spec = spec.unsqueeze(1).repeat(1, 3, 1, 1)
 
         # MFCC -> Bi-LSTM input [B, time, 40]
-        mfccs, _ = MFCC.mfcc_collate(batch)
+        mfccs, _ = MFCC.mfcc_collate(batch, n_fft=mfcc_n_fft, hop_length=mfcc_hop_length)
         mfcc = torch.from_numpy(np.stack(mfccs)).float().transpose(1, 2).contiguous()
         mfcc = FeatureExtractor.standardize(mfcc, dims=1)
 
@@ -39,10 +47,11 @@ class FeatureExtractor:
         y = torch.tensor(labels, dtype=torch.long)
         return spec, mfcc, wave, y
 
-    @staticmethod
-    def precompute(subset):
+    def precompute(self, subset):
         """Compute spectrogram, MFCC and waveform ONCE for every sample, and keep them in memory."""
-        loader = DataLoader(subset, batch_size=64, shuffle=False, collate_fn=FeatureExtractor.final_collate)
+        collate = partial(FeatureExtractor.final_collate,
+                          mfcc_n_fft=self.mfcc_n_fft, mfcc_hop_length=self.mfcc_hop_length)
+        loader = DataLoader(subset, batch_size=64, shuffle=False, collate_fn=collate)
         specs, mfccs, waves, ys = [], [], [], []
         for spec, mfcc, wave, y in loader:
             specs.append(spec[:, :1].half())  # keep 1 of the 3 identical channels, float16 to save RAM

@@ -1,5 +1,6 @@
 import torch
 import torch.nn as nn
+from torchvision.models import alexnet, AlexNet_Weights
 
 
 class CNN(nn.Module):
@@ -54,3 +55,15 @@ class CNN(nn.Module):
         print(f"CNN input shape: {x_cnn.shape}")
         print(f"CNN feature shape: {cnn_features.shape}")
         print(f"CNN parameters: {sum(p.numel() for p in cnn_layer.parameters()):,}")
+        
+class AlexNet(nn.Module):
+    def __init__(self, out_dim=256):
+        super().__init__()
+        # torchvision's AlexNet with ImageNet weights
+        self.alexnet = alexnet(weights=AlexNet_Weights.IMAGENET1K_V1)
+        # Replace its classifier (4096 → 4096 → 1000 ImageNet classes)
+        # with the paper's FC 256 + ReLU
+        self.alexnet.classifier = nn.Sequential(nn.Linear(256 * 6 * 6, out_dim), nn.ReLU())
+
+    def forward(self, x):          # x: [B, 3, 200, 301]
+        return self.alexnet(x)     # [B, 256]
