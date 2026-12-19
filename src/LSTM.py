@@ -9,24 +9,41 @@ class BiLSTM(nn.Module):
     Paper: 2 Bi-LSTM layers with 256 hidden units; the outputs are flattened
     and passed through a fully connected layer + ReLU.
     The paper does not give that FC layer's size; 256 is an assumption.
+    Dropout 0.5 between the LSTM layers follows the CA-MSER code (not in the paper).
     """
 
     def __init__(self, input_size=40, hidden_size=256, num_layers=2,
-                 time_steps=94, out_dim=256):
+                 time_steps=301, out_dim=256, lstm_dropout=0.0, attention_pooling=False):
         super().__init__()
+        self.attention_pooling = attention_pooling
         self.lstm = nn.LSTM(
             input_size=input_size,
             hidden_size=hidden_size,
             num_layers=num_layers,
             batch_first=True,
             bidirectional=True,
+            dropout=lstm_dropout,
         )
-        self.fc = nn.Linear(time_steps * 2 * hidden_size, out_dim)
+        if attention_pooling:
+            self.attention = nn.Sequential(
+            nn.Linear(2 * hidden_size, 128),   # 512 → 128
+            nn.Tanh(),
+            nn.Linear(128, 1, bias=False),     # 128 → 1 score
+        )
+            self.fc = nn.Linear(2 * hidden_size, out_dim)               # 512 → 256
+        else:
+            self.fc = nn.Linear(time_steps * 2 * hidden_size, out_dim)  # your current line
+    
         self.relu = nn.ReLU()
 
     def forward(self, x):                      # x: [batch, time, n_mfcc]
         out, _ = self.lstm(x)                  # [batch, time, 2*hidden]
-        out = torch.flatten(out, start_dim=1)  # [batch, time*2*hidden]
+        if self.attention_pooling:
+            weights = torch.softmax(self.attention(out), dim=1)  # [batch, time, 1], sums to 1 over time
+            out = (weights * out).sum(dim=1)   # [batch, 2*hidden]
+        else:
+            out = torch.flatten(out, start_dim=1)  # [batch, time*2*hidden]
+        
         return self.relu(self.fc(out))         # [batch, out_dim]
 
     @classmethod
