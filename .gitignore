@@ -1,2 +1,4 @@
 /crema-d-emotional-multimodal-dataset/
 /CREMA-D/
+**.pyc
+**.pt
