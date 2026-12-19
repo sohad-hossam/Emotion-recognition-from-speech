@@ -10,13 +10,16 @@ from src.Training import build_optimizer, train, evaluate
 
 # No Augmentation
 # trying MFCC changes in the parameters
+# Epoch 03 | train loss 0.5886 acc 0.7867 | val loss 0.8204 acc 0.7154
+#  -> saved new best model (val acc 0.7154)
 
+#Evulation --> 70.5
 def run_trial():
     """The training steps shared by the three trials."""
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Device: {device}")
 
-    NUM_EPOCHS = 10
+    NUM_EPOCHS = 8
     W2V_LEARNING_RATE = 1e-5   # pretrained wav2vec2: small steps
     NEW_LEARNING_RATE = 1e-4   # CNN, Bi-LSTM, Attention Gate, classifier: trained from scratch
     BATCH_SIZE = 16
@@ -45,3 +48,5 @@ def run_trial():
     
     train(model, train_loader, val_loader, optimizer, criterion, device,
         num_epochs=NUM_EPOCHS, checkpoint_path=CHECKPOINT_PATH)
+
+    evaluate(model, test_loader, criterion, device, list(EMOTION_TO_LABEL.keys()), CHECKPOINT_PATH)

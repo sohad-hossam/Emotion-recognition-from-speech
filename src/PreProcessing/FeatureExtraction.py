@@ -47,14 +47,23 @@ class FeatureExtractor:
         y = torch.tensor(labels, dtype=torch.long)
         return spec, mfcc, wave, y
 
+    @staticmethod
+    def compact_collate(batch, **options):
+        """final_collate, but keeps 1 of the 3 identical channels as float16 to save RAM."""
+        spec, mfcc, wave, y = FeatureExtractor.final_collate(batch, **options)
+        return spec[:, :1].half(), mfcc, wave, y
+
+    def collate_fn(self, n_freq_bins):
+        """compact_collate with this extractor's settings filled in."""
+        return partial(FeatureExtractor.compact_collate, n_freq_bins=n_freq_bins,
+                       mfcc_n_fft=self.mfcc_n_fft, mfcc_hop_length=self.mfcc_hop_length)
+
     def precompute(self, subset, n_freq_bins=200):
         """Compute spectrogram, MFCC and waveform ONCE for every sample, and keep them in memory."""
-        collate_fn = partial(FeatureExtractor.final_collate, n_freq_bins=n_freq_bins,
-                             mfcc_n_fft=self.mfcc_n_fft, mfcc_hop_length=self.mfcc_hop_length)
-        loader = DataLoader(subset, batch_size=64, shuffle=False, collate_fn=collate_fn)
+        loader = DataLoader(subset, batch_size=64, shuffle=False, collate_fn=self.collate_fn(n_freq_bins))
         specs, mfccs, waves, ys = [], [], [], []
         for spec, mfcc, wave, y in loader:
-            specs.append(spec[:, :1].half())  # keep 1 of the 3 identical channels, float16 to save RAM
+            specs.append(spec)
             mfccs.append(mfcc)
             waves.append(wave)
             ys.append(y)
@@ -62,18 +71,29 @@ class FeatureExtractor:
 
     @staticmethod
     def to_model_inputs(spec, mfcc, wave, y, device):
-        """Undo the memory savings of precompute: float32, 3 channels, on the device."""
+        """Undo the memory savings of compact_collate: float32, 3 channels, on the device."""
         spec = spec.to(device).float().repeat(1, 3, 1, 1)
         return spec, mfcc.to(device), wave.to(device), y.to(device)
 
-    def create_loaders(self, train_dataset, val_dataset, test_dataset, n_freq_bins=200):
-        """Precompute all features, then build loaders that only read them from memory."""
-        train_loader = DataLoader(self.precompute(train_dataset, n_freq_bins), batch_size=self.batch_size, shuffle=True, pin_memory=True)
+    def create_loaders(self, train_dataset, val_dataset, test_dataset, n_freq_bins=200,
+                       precompute_train=True, num_workers=4):
+        """Build the loaders. Validation and test features are always computed once and kept in memory.
+
+        precompute_train=True:  same for training (fast, but every epoch sees identical data).
+        precompute_train=False: training clips are read and processed again every epoch, so random
+                                augmentation differs each time. num_workers processes share the work.
+        """
+        if precompute_train:
+            train_loader = DataLoader(self.precompute(train_dataset, n_freq_bins), batch_size=self.batch_size, shuffle=True, pin_memory=True)
+        else:
+            train_loader = DataLoader(train_dataset, batch_size=self.batch_size, shuffle=True, pin_memory=True,
+                                      collate_fn=self.collate_fn(n_freq_bins), num_workers=num_workers,
+                                      persistent_workers=num_workers > 0)
         val_loader = DataLoader(self.precompute(val_dataset, n_freq_bins), batch_size=self.batch_size, shuffle=False, pin_memory=True)
         test_loader = DataLoader(self.precompute(test_dataset, n_freq_bins), batch_size=self.batch_size, shuffle=False, pin_memory=True)
 
         spec, mfcc, wave, y = next(iter(train_loader))
-        print("features precomputed")
+        print("features precomputed" if precompute_train else "training features computed every epoch")
         print(f"Spectrogram: {spec.shape} (1 channel, float16; expanded to 3 channels before the model)")
         print(f"MFCC:        {mfcc.shape}")
         print(f"Waveform:    {wave.shape}")

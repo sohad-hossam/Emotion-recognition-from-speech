@@ -92,7 +92,7 @@ def train(model, train_loader, val_loader, optimizer, criterion, device,
     return best_val_acc
 
 
-def evaluate(model, loader, criterion, device, label_names, checkpoint_path="best_ser_model.pt"):
+def evaluate(model, loader, criterion, device, label_names, checkpoint_path):
     """Load the best checkpoint and report test metrics (run only once, after training)."""
     model.load_state_dict(torch.load(checkpoint_path, map_location=device))
     test_loss, test_acc, test_preds, test_labels = run_epoch(model, loader, criterion, device)
