@@ -53,9 +53,14 @@ class FeatureExtractor:
         spec, mfcc, wave, y = FeatureExtractor.final_collate(batch, **options)
         return spec[:, :1].half(), mfcc, wave, y
 
-    def collate_fn(self, n_freq_bins):
-        """compact_collate with this extractor's settings filled in."""
-        return partial(FeatureExtractor.compact_collate, n_freq_bins=n_freq_bins,
+    @staticmethod
+    def numpy_collate(batch, **options):
+        """compact_collate as numpy arrays: sending tensors from a worker process can crash on Windows."""
+        return tuple(t.numpy() for t in FeatureExtractor.compact_collate(batch, **options))
+
+    def collate_fn(self, n_freq_bins, collate=None):
+        """The collate function (default: compact_collate) with this extractor's settings filled in."""
+        return partial(collate or FeatureExtractor.compact_collate, n_freq_bins=n_freq_bins,
                        mfcc_n_fft=self.mfcc_n_fft, mfcc_hop_length=self.mfcc_hop_length)
 
     def precompute(self, subset, n_freq_bins=200):
@@ -72,6 +77,8 @@ class FeatureExtractor:
     @staticmethod
     def to_model_inputs(spec, mfcc, wave, y, device):
         """Undo the memory savings of compact_collate: float32, 3 channels, on the device."""
+        # Batches from worker processes are numpy arrays; tensors pass through unchanged.
+        spec, mfcc, wave, y = (torch.as_tensor(t) for t in (spec, mfcc, wave, y))
         spec = spec.to(device).float().repeat(1, 3, 1, 1)
         return spec, mfcc.to(device), wave.to(device), y.to(device)
 
@@ -87,7 +94,7 @@ class FeatureExtractor:
             train_loader = DataLoader(self.precompute(train_dataset, n_freq_bins), batch_size=self.batch_size, shuffle=True, pin_memory=True)
         else:
             train_loader = DataLoader(train_dataset, batch_size=self.batch_size, shuffle=True, pin_memory=True,
-                                      collate_fn=self.collate_fn(n_freq_bins), num_workers=num_workers,
+                                      collate_fn=self.collate_fn(n_freq_bins, FeatureExtractor.numpy_collate), num_workers=num_workers,
                                       persistent_workers=num_workers > 0)
         val_loader = DataLoader(self.precompute(val_dataset, n_freq_bins), batch_size=self.batch_size, shuffle=False, pin_memory=True)
         test_loader = DataLoader(self.precompute(test_dataset, n_freq_bins), batch_size=self.batch_size, shuffle=False, pin_memory=True)

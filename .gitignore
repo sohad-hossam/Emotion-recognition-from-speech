@@ -1,2 +1,6 @@
 /crema-d-emotional-multimodal-dataset/
 /CREMA-D/
+__pycache__/
+*.pt
+/TrainedModels/
+/Logs/

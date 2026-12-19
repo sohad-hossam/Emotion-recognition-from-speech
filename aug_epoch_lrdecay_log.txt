@@ -1,0 +1,46 @@
+Device: cuda
+Checkpoint: baselineModel_aug_epoch_lrdecay.pt
+Saved: 0 files (0 truncated, 0 padded)
+Skipped existing files: 7442
+Output folder: crema-d-emotional-multimodal-dataset\versions\1\content\CREMA-D\AudioWavProcessed
+Found 7442 WAV files
+Training: 5208
+Test: 1489
+Validation: 745
+Sample rate: 16000 Hz
+Emotion labels: {'ANG': 0, 'DIS': 1, 'FEA': 2, 'HAP': 3, 'NEU': 4, 'SAD': 5}
+Training with augmentation: 5208
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+
+Loading weights:   0%|          | 0/211 [00:00<?, ?it/s]
+Loading weights: 100%|ΓûêΓûêΓûêΓûêΓûêΓûêΓûêΓûêΓûêΓûê| 211/211 [00:00<00:00, 24542.38it/s]
+[transformers] Wav2Vec2Model LOAD REPORT from: facebook/wav2vec2-base
+Key                          | Status     |  | 
+-----------------------------+------------+--+-
+project_q.weight             | UNEXPECTED |  | 
+project_hid.weight           | UNEXPECTED |  | 
+quantizer.weight_proj.weight | UNEXPECTED |  | 
+project_q.bias               | UNEXPECTED |  | 
+quantizer.weight_proj.bias   | UNEXPECTED |  | 
+quantizer.codevectors        | UNEXPECTED |  | 
+project_hid.bias             | UNEXPECTED |  | 
+
+Notes:
+- UNEXPECTED:	can be ignored when loading from different task/architecture; not ok if you expect identical arch.
+Trainable parameters: 137,895,622
+training features computed every epoch
+Spectrogram: (16, 1, 200, 301) (1 channel, float16; expanded to 3 channels before the model)
+MFCC:        (16, 301, 40)
+Waveform:    (16, 48000)
+Labels:      (16,)
+Epoch 01 | train loss 1.4732 acc 0.4007 | val loss 1.2175 acc 0.5369
+  learning rates: [1e-05, 0.0001]
+  -> saved new best model (val acc 0.5369)
+Epoch 02 | train loss 1.1737 acc 0.5417 | val loss 1.0431 acc 0.6148
+  learning rates: [1e-05, 0.0001]
+  -> saved new best model (val acc 0.6148)
+Epoch 03 | train loss 1.0029 acc 0.6244 | val loss 0.9061 acc 0.6805
+  learning rates: [1e-05, 0.0001]
+  -> saved new best model (val acc 0.6805)
+Epoch 04 | train loss 0.8498 acc 0.6813 | val loss 0.9430 acc 0.6685
+  learning rates: [1e-05, 0.0001]

@@ -5,6 +5,8 @@ import torch
 from sklearn.model_selection import train_test_split
 from torch.utils.data import Dataset, Subset
 
+from .PreProcessing.ProcessingWaves import PROCESSED_DIR
+
 # Emotion code in the file name -> class index
 EMOTION_TO_LABEL = {"ANG": 0, "DIS": 1, "FEA": 2, "HAP": 3, "NEU": 4, "SAD": 5}
 
@@ -50,7 +52,7 @@ class CremaDataset(Dataset):
         return waveform, label_from_file(current_audio_file)
 
 
-def datasetSplitting(processed_dir=Path("CREMA-D/AudioWavProcessed"), by_speaker=False):
+def datasetSplitting(processed_dir=PROCESSED_DIR, by_speaker=False):
     """Split into 70% train / 10% validation / 20% test.
 
     by_speaker=False: split the clips, so the same actor can appear in all three sets.

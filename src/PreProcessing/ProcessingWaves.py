@@ -6,8 +6,11 @@ from pathlib import Path
 import kagglehub
 import soundfile as sf
 
-RAW_DIR = Path("CREMA-D/AudioWAV")
-PROCESSED_DIR = Path("CREMA-D/AudioWavProcessed")
+# Use the already-downloaded Kaggle copy if it is in the project folder; otherwise CREMA-D/.
+_KAGGLE_DIR = Path("crema-d-emotional-multimodal-dataset/versions/1/content/CREMA-D")
+DATA_DIR = _KAGGLE_DIR if _KAGGLE_DIR.exists() else Path("CREMA-D")
+RAW_DIR = DATA_DIR / "AudioWAV"
+PROCESSED_DIR = DATA_DIR / "AudioWavProcessed"
 
 
 class WavesPreProcessing():
