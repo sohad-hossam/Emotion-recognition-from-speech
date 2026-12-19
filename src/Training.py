@@ -1,7 +1,7 @@
 import torch
 from sklearn.metrics import classification_report, confusion_matrix
 
-from .FeatureExtraction import FeatureExtractor
+from .PreProcessing.FeatureExtraction import FeatureExtractor
 
 
 def build_optimizer(model, w2v_lr=1e-5, alex_net_lr=None, new_lr=1e-4, weight_decay=0.01):

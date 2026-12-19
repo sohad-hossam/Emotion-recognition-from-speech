@@ -50,17 +50,34 @@ class CremaDataset(Dataset):
         return waveform, label_from_file(current_audio_file)
 
 
-def datasetSplitting(processed_dir=Path("CREMA-D/AudioWavProcessed")):
+def datasetSplitting(processed_dir=Path("CREMA-D/AudioWavProcessed"), by_speaker=False):
+    """Split into 70% train / 10% validation / 20% test.
+
+    by_speaker=False: split the clips, so the same actor can appear in all three sets.
+    by_speaker=True:  split the actors, so the test actors are never heard in training.
+    """
     dataset = CremaDataset(processed_dir)
     indices = list(range(len(dataset)))
-    # Labels come from the file names, so no audio has to be loaded here.
-    labels = [label_from_file(f) for f in dataset.files]
 
-    # Cut 1: 80% train+validation / 20% test
-    train_val_idx_list, test_idx_list = train_test_split(indices, test_size=0.2, stratify=labels, random_state=42)
-    # Cut 2: take 10% of all the data out of the 80% for validation
-    train_val_labels = [labels[i] for i in train_val_idx_list]
-    train_idx_list, val_idx_list = train_test_split(train_val_idx_list, test_size=0.125, stratify=train_val_labels, random_state=42)
+    if by_speaker:
+        # The first part of the file name is the actor: 1001_DFA_ANG_XX.wav
+        speakers = [f.stem.split("_")[0] for f in dataset.files]
+        train_val_speakers, test_speakers = train_test_split(sorted(set(speakers)), test_size=0.2, random_state=42)
+        train_speakers, val_speakers = train_test_split(train_val_speakers, test_size=0.125, random_state=42)
+        print(f"Speakers: {len(train_speakers)} train, {len(test_speakers)} test, {len(val_speakers)} validation")
+
+        train_idx_list = [i for i in indices if speakers[i] in train_speakers]
+        val_idx_list = [i for i in indices if speakers[i] in val_speakers]
+        test_idx_list = [i for i in indices if speakers[i] in test_speakers]
+    else:
+        # Labels come from the file names, so no audio has to be loaded here.
+        labels = [label_from_file(f) for f in dataset.files]
+
+        # Cut 1: 80% train+validation / 20% test
+        train_val_idx_list, test_idx_list = train_test_split(indices, test_size=0.2, stratify=labels, random_state=42)
+        # Cut 2: take 10% of all the data out of the 80% for validation
+        train_val_labels = [labels[i] for i in train_val_idx_list]
+        train_idx_list, val_idx_list = train_test_split(train_val_idx_list, test_size=0.125, stratify=train_val_labels, random_state=42)
 
     train_dataset = Subset(dataset, train_idx_list)
     validation_dataset = Subset(dataset, val_idx_list)

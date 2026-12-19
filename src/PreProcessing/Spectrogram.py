@@ -7,9 +7,10 @@ class Spectrogram:
         self.waveform = waveform
 
     @staticmethod
-    def waveform_to_log_spectrogram(waveform):
+    def waveform_to_log_spectrogram(waveform, n_freq_bins=200):
         # Paper reports 16 kHz audio.
         # This function assumes the waveform has already been resampled to 16 kHz.
+        
         sample_rate = 16_000
 
         # 40 ms at 16,000 samples/second = 640 samples.
@@ -46,9 +47,10 @@ class Spectrogram:
         # This is a practical choice, but the paper does not say whether it used power.
         power_spectrogram = stft.abs().pow(2)
 
-        # Keep the first 200 one-sided frequency bins, as one interpretation
-        # of the paper's phrase "the first 200 DFT points."
-        spectrogram = power_spectrogram[:200, :]
+        # Keep the first n_freq_bins of the 401 one-sided frequency bins (20 Hz each).
+        # The default of 200 (0-4 kHz) is one interpretation of the paper's
+        # phrase "the first 200 DFT points."
+        spectrogram = power_spectrogram[:n_freq_bins, :]
 
         return torch.log(spectrogram + 1e-10)
 

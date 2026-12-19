@@ -5,9 +5,9 @@ from .CNN import AlexNet
 
 from .Attention import AttentionGate
 from .CNN import CNN
-from .FeatureExtraction import FeatureExtractor
+from ..PreProcessing.FeatureExtraction import FeatureExtractor
 from .LSTM import BiLSTM
-from .MFCC import MFCC
+from ..PreProcessing.MFCC import MFCC
 
 ## Full model
 
