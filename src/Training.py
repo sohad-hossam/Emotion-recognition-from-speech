@@ -1,8 +1,19 @@
+import random
+
+import numpy as np
 import torch
 from sklearn.metrics import classification_report, confusion_matrix
 
 from .PreProcessing.FeatureExtraction import FeatureExtractor
 
+
+def set_seed(seed=42):
+    """Make the random choices repeatable. Call it before the model is created."""
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)  # CPU and GPU
+
+set_seed()
 
 def build_optimizer(model, w2v_lr=1e-5, alex_net_lr=None, new_lr=1e-4, weight_decay=0.01):
     """AdamW with two learning rates: small for pretrained wav2vec2, larger for the new layers.
@@ -63,12 +74,14 @@ def run_epoch(model, loader, criterion, device, optimizer=None):
 
 
 def train(model, train_loader, val_loader, optimizer, criterion, device,
-          num_epochs=20, checkpoint_path="best_ser_model.pt", patience=4):
+          num_epochs=20, checkpoint_path="best_ser_model.pt", patience=4, lr_decay=False):
     """Train for num_epochs and keep the weights of the epoch with the best validation accuracy.
 
     patience: stop early after this many epochs in a row without a better
     validation accuracy. None -> always train for num_epochs.
+    lr_decay: True -> halve the learning rates after 2 epochs in a row without a better validation loss.
     """
+    scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, factor=0.5, patience=1) if lr_decay else None
     best_val_acc = 0.0
     epochs_without_improvement = 0
     for epoch in range(1, num_epochs + 1):
@@ -77,6 +90,10 @@ def train(model, train_loader, val_loader, optimizer, criterion, device,
 
         print(f"Epoch {epoch:02d} | train loss {train_loss:.4f} acc {train_acc:.4f} "
               f"| val loss {val_loss:.4f} acc {val_acc:.4f}")
+
+        if scheduler is not None:
+            scheduler.step(val_loss)
+            print(f"  learning rates: {[g['lr'] for g in optimizer.param_groups]}")
 
         if val_acc > best_val_acc:
             best_val_acc = val_acc
