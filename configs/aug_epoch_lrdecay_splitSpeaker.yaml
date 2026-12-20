@@ -1,0 +1,26 @@
+# Baseline + new augmentation every epoch + learning rate decay + split by speaker
+seed: 42
+batch_size: 32
+
+split:
+  by_speaker: true     # test actors are never heard in training
+
+model:
+  attention_pooling: false
+  use_dropout: false
+  use_alexnet: false
+
+augmentation:          # chance of each change per clip, drawn again every epoch
+  pitch_p: 0.5
+  speed_p: 0.5
+  noise_p: 0.3
+
+optimizer:
+  w2v_lr: 1e-5         # pretrained wav2vec2: small steps
+  new_lr: 1e-4         # layers trained from scratch
+  weight_decay: 0.01
+
+training:
+  num_epochs: 100      # maximum; early stopping usually ends the run sooner
+  patience: 4          # stop after this many epochs without a better val accuracy
+  lr_decay: true

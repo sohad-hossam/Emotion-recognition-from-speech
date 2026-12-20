@@ -74,16 +74,25 @@ def run_epoch(model, loader, criterion, device, optimizer=None):
 
 
 def train(model, train_loader, val_loader, optimizer, criterion, device,
-          num_epochs=20, checkpoint_path="best_ser_model.pt", patience=4, lr_decay=False):
+          num_epochs=20, checkpoint_path="best_ser_model.pt", patience=4, lr_decay=False, resume=False):
     """Train for num_epochs and keep the weights of the epoch with the best validation accuracy.
 
     patience: stop early after this many epochs in a row without a better
     validation accuracy. None -> always train for num_epochs.
     lr_decay: True -> halve the learning rates after 2 epochs in a row without a better validation loss.
+    resume: True -> continue from the weights in checkpoint_path. Only the weights are saved there, so the
+    optimizer, learning rates and epoch count start again.
     """
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, factor=0.5, patience=1) if lr_decay else None
     best_val_acc = 0.0
     epochs_without_improvement = 0
+    if resume:
+        model.load_state_dict(torch.load(checkpoint_path, map_location=device))
+        # Measure the loaded weights, so a worse epoch cannot overwrite them.
+        val_loss, best_val_acc, _, _ = run_epoch(model, val_loader, criterion, device)
+        if scheduler is not None:
+            scheduler.step(val_loss)
+        print(f"Resumed from {checkpoint_path} | val loss {val_loss:.4f} acc {best_val_acc:.4f}")
     for epoch in range(1, num_epochs + 1):
         train_loss, train_acc, _, _ = run_epoch(model, train_loader, criterion, device, optimizer)
         val_loss, val_acc, _, _ = run_epoch(model, val_loader, criterion, device)

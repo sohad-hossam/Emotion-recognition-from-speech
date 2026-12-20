@@ -20,7 +20,7 @@ from src.PreProcessing.FeatureExtraction import FeatureExtractor
 from src.PreProcessing.ProcessingWaves import WavesPreProcessing
 from src.Training import build_optimizer, set_seed, train
 
-REQUIRED = {"seed", "batch_size", "model", "optimizer", "training"}
+REQUIRED = {"seed", "batch_size", "model", "optimizer", "training", "split"}
 OPTIONAL = {"augmentation"}
 
 
@@ -36,7 +36,8 @@ def load_config(path):
     return cfg
 
 
-def run_experiment(config_path):
+def run_experiment(config_path, resume=False):
+    """resume=True: continue from the saved checkpoint instead of starting from scratch."""
     cfg = load_config(config_path)
     checkpoint_path = Path(config_path).stem + ".pt"  # configs/baseline.yaml -> baseline.pt
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -45,7 +46,7 @@ def run_experiment(config_path):
     set_seed(cfg["seed"])  # before the model is created
 
     WavesPreProcessing()  # prepares the 3-second clips; skips the ones that already exist
-    train_dataset, val_dataset, test_dataset = datasetSplitting()  # random split
+    train_dataset, val_dataset, test_dataset = datasetSplitting(**cfg.get("split", {}))  # random split by default
 
     augmentation = cfg.get("augmentation")
     if augmentation:  # training data only, new changes every epoch
@@ -58,11 +59,12 @@ def run_experiment(config_path):
     print(f"Trainable parameters: {sum(p.numel() for p in model.parameters() if p.requires_grad):,}")
 
     # With augmentation, the training features must be computed again in every epoch.
+    # When resuming, another seed avoids repeating the shuffling and augmentation of the first epochs.
     train_loader, val_loader, _ = feature_extractor.create_loaders(
-        train_dataset, val_dataset, test_dataset, precompute_train=not augmentation, seed=cfg["seed"])
+        train_dataset, val_dataset, test_dataset, precompute_train=not augmentation, seed=cfg["seed"] + int(resume))
 
     train(model, train_loader, val_loader, optimizer, nn.CrossEntropyLoss(), device,
-          checkpoint_path=checkpoint_path, **cfg["training"])
+          checkpoint_path=checkpoint_path, resume=resume, **cfg["training"])
 
 
 if __name__ == "__main__":
