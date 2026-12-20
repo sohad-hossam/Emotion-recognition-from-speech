@@ -36,10 +36,10 @@ def load_config(path):
     return cfg
 
 
-def run_experiment(config_path, resume=False):
+def run_experiment(config_path, resume=False, parentPath=""):
     """resume=True: continue from the saved checkpoint instead of starting from scratch."""
     cfg = load_config(config_path)
-    checkpoint_path = Path(config_path).stem + ".pt"  # configs/baseline.yaml -> baseline.pt
+    checkpoint_path = parentPath + Path(config_path).stem + ".pt"  # configs/baseline.yaml -> baseline.pt
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Device: {device}\nCheckpoint: {checkpoint_path}\nSettings: {cfg}")
 
