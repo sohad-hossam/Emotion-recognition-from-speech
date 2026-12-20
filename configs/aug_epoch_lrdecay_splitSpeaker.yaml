@@ -1,3 +1,12 @@
+# Epoch 01 | train loss 1.2195 acc 0.5210 | val loss 0.9287 acc 0.6497
+#   -> saved new best model (val acc 0.6497)
+# Epoch 02 | train loss 0.6517 acc 0.7647 | val loss 0.8618 acc 0.6980
+#   -> saved new best model (val acc 0.6980)
+# Epoch 03 | train loss 0.2809 acc 0.9060 | val loss 1.0149 acc 0.7141
+#   -> saved new best model (val acc 0.7141)
+# Epoch 04 | train loss 0.0877 acc 0.9769 | val loss 1.3039 acc 0.6765
+# Epoch 05 | train loss 0.0482 acc 0.9875 | val loss 1.4541 acc 0.6765
+
 # Baseline + new augmentation every epoch + learning rate decay + split by speaker
 seed: 42
 batch_size: 32
