@@ -8,6 +8,7 @@ from .CNN import CNN
 from ..PreProcessing.FeatureExtraction import FeatureExtractor
 from .LSTM import BiLSTM
 from ..PreProcessing.MFCC import MFCC
+from peft import LoraConfig, get_peft_model  # only needed for LoRA runs
 
 ## Full model
 
@@ -27,7 +28,7 @@ class BaselineModel(nn.Module):
 
     def __init__(self, num_classes=6, mfcc_time_steps=MFCC.MFCC_TIME_STEPS,
                  w2v_name="facebook/wav2vec2-base", dropout=0.1, attention_pooling=False, use_dropout=False,
-                 use_alexnet=False):
+                 use_alexnet=False, lora=None):
         super().__init__()
         # Dropout 0.1 on each branch's features and before the classifier follows
         # the CA-MSER code (not in the paper). Off unless use_dropout=True.
@@ -42,6 +43,10 @@ class BaselineModel(nn.Module):
         self.lstm = BiLSTM(input_size=MFCC.N_MFCC, time_steps=mfcc_time_steps, out_dim=256, lstm_dropout=0.5 if use_dropout else 0.0, attention_pooling=attention_pooling)
 
         self.w2v = Wav2Vec2Model.from_pretrained(w2v_name)
+        # lora: settings for peft's LoraConfig, such as {"r": 8, "lora_alpha": 16}. wav2vec2 is then frozen and only the
+        # small LoRA matrices inside it are trained. None -> wav2vec2 itself is fine-tuned.
+        if lora is not None:
+            self.w2v = get_peft_model(self.w2v, LoraConfig(**lora))
 
         w2v_dim = self.w2v.config.hidden_size  # 768 for wav2vec2-base
         self.attGate = AttentionGate(feature_dim=256 + 256, wave2Vec_dim=w2v_dim, out_dim=256)
