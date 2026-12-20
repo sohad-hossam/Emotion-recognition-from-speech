@@ -4,10 +4,14 @@ from torchvision.models import alexnet, AlexNet_Weights
 
 
 class CNN(nn.Module):
-    """Spectrogram encoder -> 256-d feature vector (paper section III.B.a)."""
+    """Spectrogram encoder -> 256-d feature vector (paper section III.B.a).
 
-    def __init__(self, out_dim=256):
+    return_sequence=True: keep the time steps for cross-attention, [B, 37, 256], without the final FC.
+    """
+
+    def __init__(self, out_dim=256, return_sequence=False):
         super().__init__()
+        self.return_sequence = return_sequence
 
         # The paper describes these five convolution layers and filter counts.
         # Padding="same" is an implementation choice; the paper doesn't specify padding.
@@ -28,14 +32,17 @@ class CNN(nn.Module):
         self.adaptive_pool = nn.AdaptiveAvgPool2d((6, 6))
 
         # Fully connected layer with 256 neurons + ReLU, as in the paper.
-        self.fc1 = nn.Linear(256 * 6 * 6, out_dim)
+        if not return_sequence:
+            self.fc1 = nn.Linear(256 * 6 * 6, out_dim)
 
     def forward(self, x):
         x = self.pool(self.relu(self.conv1(x)))
         x = self.pool(self.relu(self.conv2(x)))
         x = self.relu(self.conv3(x))
         x = self.relu(self.conv4(x))
-        x = self.pool(self.relu(self.conv5(x)))
+        x = self.pool(self.relu(self.conv5(x)))  # [B, 256, freq, time]
+        if self.return_sequence:
+            return x.mean(dim=2).transpose(1, 2)  # average over frequency -> [B, time, 256]
         x = self.adaptive_pool(x)
         x = torch.flatten(x, start_dim=1)
         return self.relu(self.fc1(x))
@@ -57,13 +64,18 @@ class CNN(nn.Module):
         print(f"CNN parameters: {sum(p.numel() for p in cnn_layer.parameters()):,}")
         
 class AlexNet(nn.Module):
-    def __init__(self, out_dim=256):
+    def __init__(self, out_dim=256, return_sequence=False):
         super().__init__()
+        self.return_sequence = return_sequence
         # torchvision's AlexNet with ImageNet weights
         self.alexnet = alexnet(weights=AlexNet_Weights.IMAGENET1K_V1)
         # Replace its classifier (4096 → 4096 → 1000 ImageNet classes)
         # with the paper's FC 256 + ReLU
-        self.alexnet.classifier = nn.Sequential(nn.Linear(256 * 6 * 6, out_dim), nn.ReLU())
+        # (not needed when the time steps are kept for cross-attention).
+        self.alexnet.classifier = (nn.Identity() if return_sequence else
+                                   nn.Sequential(nn.Linear(256 * 6 * 6, out_dim), nn.ReLU()))
 
     def forward(self, x):          # x: [B, 3, 200, 301]
+        if self.return_sequence:
+            return self.alexnet.features(x).mean(dim=2).transpose(1, 2)  # [B, time, 256]
         return self.alexnet(x)     # [B, 256]

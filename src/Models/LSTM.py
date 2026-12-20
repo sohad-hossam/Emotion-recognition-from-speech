@@ -10,11 +10,14 @@ class BiLSTM(nn.Module):
     and passed through a fully connected layer + ReLU.
     The paper does not give that FC layer's size; 256 is an assumption.
     Dropout 0.5 between the LSTM layers follows the CA-MSER code (not in the paper).
+    return_sequence=True: keep the time steps for cross-attention, [batch, time, out_dim].
     """
 
     def __init__(self, input_size=40, hidden_size=256, num_layers=2,
-                 time_steps=301, out_dim=256, lstm_dropout=0.0, attention_pooling=False):
+                 time_steps=301, out_dim=256, lstm_dropout=0.0, attention_pooling=False,
+                 return_sequence=False):
         super().__init__()
+        self.return_sequence = return_sequence
         self.attention_pooling = attention_pooling
         self.lstm = nn.LSTM(
             input_size=input_size,
@@ -24,7 +27,9 @@ class BiLSTM(nn.Module):
             bidirectional=True,
             dropout=lstm_dropout,
         )
-        if attention_pooling:
+        if return_sequence:
+            self.fc = nn.Linear(2 * hidden_size, out_dim)               # 512 → 256 for every time step
+        elif attention_pooling:
             self.attention = nn.Sequential(
             nn.Linear(2 * hidden_size, 128),   # 512 → 128
             nn.Tanh(),
@@ -35,9 +40,12 @@ class BiLSTM(nn.Module):
             self.fc = nn.Linear(time_steps * 2 * hidden_size, out_dim)  # your current line
     
         self.relu = nn.ReLU()
+        self.gelu = nn.GELU()
 
     def forward(self, x):                      # x: [batch, time, n_mfcc]
         out, _ = self.lstm(x)                  # [batch, time, 2*hidden]
+        if self.return_sequence:
+            return self.gelu(self.fc(out))                # [batch, time, out_dim]
         if self.attention_pooling:
             scores = self.attention(out)       # [batch, time, 1]
             # Added silence (all MFCCs exactly 0) gets weight 0. A large negative number instead of -inf,

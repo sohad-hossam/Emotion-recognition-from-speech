@@ -1,0 +1,27 @@
+# aug_epoch_lrdecay_bs32_p8 + symmetric cross-attention (CNN <-> Bi-LSTM) + dropout + split by speaker
+seed: 42
+batch_size: 32
+
+split:
+  by_speaker: true     # test actors are never heard in training
+
+model:
+  attention_pooling: false  # must be off: cross-attention replaces it
+  cross_attention: true     # true = on, false = off
+  use_dropout: true    # 0.5 between the Bi-LSTM layers, 0.1 on the features
+  use_alexnet: false
+
+augmentation:          # chance of each change per clip, drawn again every epoch
+  pitch_p: 0.5
+  speed_p: 0.5
+  noise_p: 0.3
+
+optimizer:
+  w2v_lr: 1e-5         # pretrained wav2vec2: small steps
+  new_lr: 1e-4         # layers trained from scratch
+  weight_decay: 0.01
+
+training:
+  num_epochs: 100      # maximum; early stopping usually ends the run sooner
+  patience: 15          # stop after this many epochs without a better val accuracy
+  lr_decay: true
