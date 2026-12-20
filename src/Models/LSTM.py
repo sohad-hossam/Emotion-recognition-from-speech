@@ -39,7 +39,11 @@ class BiLSTM(nn.Module):
     def forward(self, x):                      # x: [batch, time, n_mfcc]
         out, _ = self.lstm(x)                  # [batch, time, 2*hidden]
         if self.attention_pooling:
-            weights = torch.softmax(self.attention(out), dim=1)  # [batch, time, 1], sums to 1 over time
+            scores = self.attention(out)       # [batch, time, 1]
+            # Added silence (all MFCCs exactly 0) gets weight 0. A large negative number instead of -inf,
+            # because a completely silent clip would otherwise give NaN.
+            is_padding = (x == 0).all(dim=2, keepdim=True)
+            weights = torch.softmax(scores.masked_fill(is_padding, -1e4), dim=1)  # sums to 1 over time
             out = (weights * out).sum(dim=1)   # [batch, 2*hidden]
         else:
             out = torch.flatten(out, start_dim=1)  # [batch, time*2*hidden]

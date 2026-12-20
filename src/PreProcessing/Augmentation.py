@@ -3,6 +3,8 @@ import numpy as np
 import torch
 from torch.utils.data import ConcatDataset, Dataset
 
+from .FeatureExtraction import speech_length
+
 
 class AugmentedDataset(Dataset):
     """The same clips and labels as `base`, with small random pitch, speed and/or noise changes.
@@ -49,17 +51,21 @@ class AugmentedDataset(Dataset):
         do_pitch, do_speed, do_noise = rng.random(3) < (self.pitch_p, self.speed_p, self.noise_p)
 
         x = waveform.numpy()
+        length = speech_length(waveform)  # where the speech ends and the added silence starts
         if self.pitch and do_pitch:
             x = librosa.effects.pitch_shift(x, sr=self.SAMPLE_RATE, n_steps=n_steps)
         if self.speed and do_speed:
             x = librosa.effects.time_stretch(x, rate=rate)
+            length = min(int(np.ceil(length / rate)), len(waveform))
         # The speed change alters the length; pad or cut back to the original 3 seconds.
         x = librosa.util.fix_length(x, size=len(waveform))
         if do_noise:
-            # Noise relative to the clip's volume: 15 dB = noticeable, 30 dB = very light.
+            # Noise relative to the speech's volume: 15 dB = noticeable, 30 dB = very light.
             snr_db = rng.uniform(*self.NOISE_SNR_DB)
-            noise_level = np.sqrt(np.mean(x ** 2)) / 10 ** (snr_db / 20)
+            noise_level = np.sqrt(np.mean(x[:length] ** 2)) / 10 ** (snr_db / 20)
             x = x + rng.normal(0, noise_level, size=len(x))
+        # Keep the added silence exactly 0, as in the original clips.
+        x = np.where(np.arange(len(x)) < length, x, 0)
 
         return torch.from_numpy(x).float(), label
 

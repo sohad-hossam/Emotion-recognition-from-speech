@@ -1,6 +1,6 @@
 """Run one experiment from a YAML settings file. From the project folder:
 
-    python -m src.run_experiment configs/baseline.yaml
+    python -m src.Trial configs/baseline.yaml
 """
 # Must run before transformers is imported: loading wav2vec2 asynchronously crashes on Windows.
 import os

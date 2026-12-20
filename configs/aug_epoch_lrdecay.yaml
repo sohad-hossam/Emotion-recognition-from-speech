@@ -2,6 +2,9 @@
 seed: 42
 batch_size: 16
 
+split:
+  by_speaker: false    # random split over clips
+
 model:
   attention_pooling: false
   use_dropout: false

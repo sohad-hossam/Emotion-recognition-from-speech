@@ -22,5 +22,5 @@ optimizer:
 
 training:
   num_epochs: 100      # maximum; early stopping usually ends the run sooner
-  patience: 4          # stop after this many epochs without a better val accuracy
+  patience: 8          # stop after this many epochs without a better val accuracy
   lr_decay: true

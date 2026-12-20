@@ -8,6 +8,12 @@ from .MFCC import MFCC
 from .Spectrogram import Spectrogram
 
 
+def speech_length(waveform):
+    """Number of samples before the silence (exact zeros) that fills a short clip up to 3 seconds."""
+    nonzero = torch.nonzero(waveform)
+    return int(nonzero[-1]) + 1 if len(nonzero) else len(waveform)
+
+
 class FeatureExtractor:
     def __init__(self, batch_size=16, mfcc_n_fft=MFCC.N_FFT, mfcc_hop_length=MFCC.HOP_LENGTH):
         self.batch_size = batch_size
@@ -19,30 +25,41 @@ class FeatureExtractor:
         self.mfcc_time_steps = MFCC.time_steps(mfcc_hop_length)
 
     @staticmethod
-    def standardize(x, dims):
-        # Per-sample zero-mean / unit-variance normalization.
+    def standardize(x, length, dims):
+        """Zero-mean / unit-variance normalization of one clip (time is the last dimension).
+
+        Mean and std come from the first `length` time steps, the speech. The added silence becomes 0,
+        so the values do not depend on how much silence a clip has.
+        """
         # Assumption (not in the paper): raw log-spectrogram and MFCC values range
         # into the hundreds, which makes training unstable without scaling.
-        return (x - x.mean(dim=dims, keepdim=True)) / (x.std(dim=dims, keepdim=True) + 1e-6)
+        speech = x[..., :length]
+        out = torch.zeros_like(x)
+        out[..., :length] = (speech - speech.mean(dim=dims, keepdim=True)) / (speech.std(dim=dims, keepdim=True) + 1e-6)
+        return out
 
     @staticmethod
     def final_collate(batch, n_freq_bins=200, mfcc_n_fft=MFCC.N_FFT, mfcc_hop_length=MFCC.HOP_LENGTH):
         """Returns (spectrogram, mfcc, waveform, label) for the SAME samples."""
         waveforms, labels = zip(*batch)
+        standardize = FeatureExtractor.standardize
+        lengths = [speech_length(w) for w in waveforms]
 
         # Spectrogram -> CNN input [B, 3, n_freq_bins, 301]
-        spec = torch.stack([Spectrogram.waveform_to_log_spectrogram(w, n_freq_bins) for w in waveforms])
-        spec = FeatureExtractor.standardize(spec, dims=(1, 2))
+        spec = torch.stack([standardize(Spectrogram.waveform_to_log_spectrogram(w, n_freq_bins),
+                                        1 + n // Spectrogram.HOP_LENGTH, dims=(0, 1))
+                            for w, n in zip(waveforms, lengths)])
         spec = spec.unsqueeze(1).repeat(1, 3, 1, 1)
 
         # MFCC -> Bi-LSTM input [B, time, 40]
         mfccs, _ = MFCC.mfcc_collate(batch, n_fft=mfcc_n_fft, hop_length=mfcc_hop_length)
-        mfcc = torch.from_numpy(np.stack(mfccs)).float().transpose(1, 2).contiguous()
-        mfcc = FeatureExtractor.standardize(mfcc, dims=1)
+        mfcc = torch.stack([standardize(torch.from_numpy(m).float(), MFCC.time_steps(mfcc_hop_length, n), dims=1)
+                            for m, n in zip(mfccs, lengths)])
+        mfcc = mfcc.transpose(1, 2).contiguous()
 
         # Raw waveform -> wav2vec2 input [B, 48000]
         # wav2vec2-base expects each waveform normalized to zero mean, unit variance.
-        wave = FeatureExtractor.standardize(torch.stack(waveforms), dims=1)
+        wave = torch.stack([standardize(w, n, dims=0) for w, n in zip(waveforms, lengths)])
 
         y = torch.tensor(labels, dtype=torch.long)
         return spec, mfcc, wave, y

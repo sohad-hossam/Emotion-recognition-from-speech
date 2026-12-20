@@ -3,6 +3,8 @@ from torch.utils.data import DataLoader  # Needed to create the data loaders
 
 
 class Spectrogram:
+    HOP_LENGTH = 160  # 10 ms at 16 kHz
+
     def __init__(self, waveform):
         self.waveform = waveform
 
@@ -17,7 +19,7 @@ class Spectrogram:
         win_length = 640
 
         # 10 ms at 16,000 samples/second = 160 samples.
-        hop_length = 160
+        hop_length = Spectrogram.HOP_LENGTH
 
         # Paper reports a DFT length of 800.
         n_fft = 800
