@@ -10,7 +10,12 @@ model:
   cross_attention: true     # true = on, false = off
   use_dropout: true    # 0.5 between the Bi-LSTM layers, 0.1 on the features
   use_alexnet: false
-
+  lora:                # wav2vec2 is frozen, only the LoRA matrices are trained
+      r: 8               # size of the small matrices
+      lora_alpha: 16     # strength of the correction (scaled by lora_alpha / r)
+      lora_dropout: 0.1
+      target_modules: [q_proj, v_proj]  # attention layers that get LoRA
+      
 augmentation:          # chance of each change per clip, drawn again every epoch
   pitch_p: 0.5
   speed_p: 0.5
