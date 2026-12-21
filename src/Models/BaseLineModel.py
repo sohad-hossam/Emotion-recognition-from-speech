@@ -5,6 +5,7 @@ from .CNN import AlexNet
 
 from .Attention import AttentionGate
 from .CNN import CNN
+from .CrossAttention import SymmetricCrossAttention
 from ..PreProcessing.FeatureExtraction import FeatureExtractor
 from .LSTM import BiLSTM
 from ..PreProcessing.MFCC import MFCC
@@ -44,9 +45,11 @@ class BaselineModel(nn.Module):
 
     def __init__(self, num_classes=6, mfcc_time_steps=MFCC.MFCC_TIME_STEPS,
                  w2v_name="facebook/wav2vec2-base", dropout=0.1, attention_pooling=False, use_dropout=False,
-                 use_alexnet=False, lora=None, aux_loss_weight=0.0, layer_mix=False, cnn_norm=None, lstm_layer_norm=False,
-                 use_prosody=False, speaker_adversarial=None):
+                 use_alexnet=False, lora=None, cross_attention=False, aux_loss_weight=0.0, layer_mix=False,
+                 cnn_norm=None, lstm_layer_norm=False, use_prosody=False, speaker_adversarial=None):
         super().__init__()
+        if cross_attention and attention_pooling:
+            raise ValueError("cross_attention replaces attention_pooling: turn one of them off")
         # Dropout 0.1 on each branch's features and before the classifier follows
         # the CA-MSER code (not in the paper). Off unless use_dropout=True.
         if not use_dropout:
@@ -57,11 +60,13 @@ class BaselineModel(nn.Module):
         self.classifier_dropout = nn.Dropout(dropout)
         # use_alexnet=True: torchvision's AlexNet with ImageNet weights, as in the CA-MSER code.
         # cnn_norm: normalisation in the CNN branch, "batch" or "group" (enhancement, see CNN.py)
-        self.cnn = AlexNet(out_dim=256) if use_alexnet else CNN(out_dim=256, norm=cnn_norm)
+        self.cnn = (AlexNet(out_dim=256, return_sequence=cross_attention) if use_alexnet else
+                    CNN(out_dim=256, return_sequence=cross_attention, norm=cnn_norm))
         # use_prosody=True: the Bi-LSTM also gets 5 prosody values per frame (see Prosody); the FeatureExtractor
         # must be created with prosody=True too.
         lstm_inputs = MFCC.N_MFCC + (Prosody.N_FEATURES if use_prosody else 0)
-        self.lstm = BiLSTM(input_size=lstm_inputs, time_steps=mfcc_time_steps, out_dim=256, lstm_dropout=0.5 if use_dropout else 0.0, attention_pooling=attention_pooling, layer_norm=lstm_layer_norm)
+        self.lstm = BiLSTM(input_size=lstm_inputs, time_steps=mfcc_time_steps, out_dim=256, lstm_dropout=0.5 if use_dropout else 0.0, attention_pooling=attention_pooling,
+                           return_sequence=cross_attention, layer_norm=lstm_layer_norm)
 
         self.w2v = Wav2Vec2Model.from_pretrained(w2v_name)
         # lora: settings for peft's LoraConfig, such as {"r": 8, "lora_alpha": 16}. wav2vec2 is then frozen and only the
@@ -72,6 +77,8 @@ class BaselineModel(nn.Module):
         w2v_dim = self.w2v.config.hidden_size  # 768 for wav2vec2-base
         self.attGate = AttentionGate(feature_dim=256 + 256, wave2Vec_dim=w2v_dim, out_dim=256)
         self.classifier = nn.Linear(256 + 256 + 256, num_classes)
+        # cross_attention=True: the CNN and Bi-LSTM features exchange information over time (not in the paper).
+        self.cross_attention = SymmetricCrossAttention(dim=256, dropout=dropout) if cross_attention else None
 
         # Separate losses (not in the paper): during training, the CNN and the Bi-LSTM each also guess the emotion
         # with their own small classifier, so they must learn it themselves instead of leaving it to wav2vec2.
@@ -101,8 +108,14 @@ class BaselineModel(nn.Module):
     def forward(self, spectrogram, mfcc, wave, return_branches=False):
         """return_branches=True: also return the CNN's, the Bi-LSTM's and the speaker classifier's guesses
         (each None when it is off): (logits, cnn_logits, lstm_logits, speaker_logits)."""
-        spec_feature = self.spec_dropout(self.cnn(spectrogram))   # [B, 256]
-        mfcc_feature = self.mfcc_dropout(self.lstm(mfcc))         # [B, 256]
+        spec_feature, mfcc_feature = self.cnn(spectrogram), self.lstm(mfcc)
+        if self.cross_attention is not None:  # time sequences -> one vector each
+            # Added silence is exactly 0 in every frequency bin / MFCC.
+            spec_padding = (spectrogram[:, 0] == 0).all(dim=1)    # [B, 301]
+            mfcc_padding = (mfcc == 0).all(dim=2)                 # [B, 301]
+            spec_feature, mfcc_feature = self.cross_attention(spec_feature, mfcc_feature, spec_padding, mfcc_padding)
+        spec_feature = self.spec_dropout(spec_feature)            # [B, 256]
+        mfcc_feature = self.mfcc_dropout(mfcc_feature)            # [B, 256]
 
         # The paper does not say how the wav2vec2 sequence becomes one vector;
         # averaging over time is an assumption.
