@@ -77,6 +77,24 @@ class WithSpeaker(Dataset):
         return waveform, label, self.speaker_of[index]
 
 
+class WithActorIndex(Dataset):
+    """The clips of `subset`, each as (waveform, label, actor index), where the index is the actor's position in
+    `actors` (all actors of the corpus). Needed for speaker normalisation, in every split.
+    """
+
+    def __init__(self, subset, actors):
+        self.subset = subset
+        position = {a: i for i, a in enumerate(actors)}
+        self.actor_of = [position[speaker_from_file(subset.dataset.files[i])] for i in subset.indices]
+
+    def __len__(self):
+        return len(self.subset)
+
+    def __getitem__(self, index):
+        waveform, label = self.subset[index]
+        return waveform, label, self.actor_of[index]
+
+
 def datasetSplitting(processed_dir=PROCESSED_DIR, by_speaker=False):
     """Split into 70% train / 10% validation / 20% test.
 

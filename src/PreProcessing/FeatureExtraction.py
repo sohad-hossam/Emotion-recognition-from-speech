@@ -16,8 +16,12 @@ def speech_length(waveform):
 
 
 class FeatureExtractor:
-    def __init__(self, batch_size=16, mfcc_n_fft=MFCC.N_FFT, mfcc_hop_length=MFCC.HOP_LENGTH, prosody=False):
+    def __init__(self, batch_size=16, mfcc_n_fft=MFCC.N_FFT, mfcc_hop_length=MFCC.HOP_LENGTH, prosody=False,
+                 speaker_stats=None):
         self.batch_size = batch_size
+        # speaker_stats: from SpeakerStats; every clip's spectrogram and MFCCs are then also normalised by its
+        # actor's own mean and std. The clips must then carry their actor index (Dataset.WithActorIndex).
+        self.speaker_stats = speaker_stats
         self.prosody = prosody  # True: add the 5 prosody values to every MFCC frame (see Prosody)
         # MFCC window and hop, e.g. MFCC.LIBROSA_N_FFT / MFCC.LIBROSA_HOP_LENGTH for the original
         # setting, or MFCC.REPO_N_FFT / MFCC.REPO_HOP_LENGTH for the CA-MSER repo's.
@@ -41,25 +45,47 @@ class FeatureExtractor:
         return out
 
     @staticmethod
-    def final_collate(batch, n_freq_bins=200, mfcc_n_fft=MFCC.N_FFT, mfcc_hop_length=MFCC.HOP_LENGTH, prosody=False):
+    def speaker_normalise(x, mean, std, length):
+        """x: [features, time], already standardised per clip. The first `length` frames (the speech) become
+        (x - the actor's mean) / the actor's std; the added silence stays exactly 0."""
+        out = torch.zeros_like(x)
+        out[:, :length] = (x[:, :length] - mean.unsqueeze(1)) / (std.unsqueeze(1) + 1e-6)
+        return out
+
+    @staticmethod
+    def final_collate(batch, n_freq_bins=200, mfcc_n_fft=MFCC.N_FFT, mfcc_hop_length=MFCC.HOP_LENGTH, prosody=False,
+                      speaker_stats=None):
         """Returns (spectrogram, mfcc, waveform, label) for the SAME samples, + speaker if the clips carry one.
 
         prosody=True: 5 prosody values are added to the 40 MFCCs of every frame (Bi-LSTM input 45).
+        speaker_stats: the clips carry their actor index (as the 3rd item); spectrogram and MFCC are normalised
+        by that actor's statistics, and the index is not returned.
         """
         waveforms, labels, *speakers = zip(*batch)
         standardize = FeatureExtractor.standardize
         lengths = [speech_length(w) for w in waveforms]
+        if speaker_stats is not None:
+            actor_ids = list(speakers[0])
+            speakers = []  # used here only
 
         # Spectrogram -> CNN input [B, 3, n_freq_bins, 301]
         spec = torch.stack([standardize(Spectrogram.waveform_to_log_spectrogram(w, n_freq_bins),
                                         1 + n // Spectrogram.HOP_LENGTH, dims=(0, 1))
                             for w, n in zip(waveforms, lengths)])
+        if speaker_stats is not None:
+            spec = torch.stack([FeatureExtractor.speaker_normalise(
+                s, speaker_stats["spec_mean"][a], speaker_stats["spec_std"][a], 1 + n // Spectrogram.HOP_LENGTH)
+                for s, a, n in zip(spec, actor_ids, lengths)])
         spec = spec.unsqueeze(1).repeat(1, 3, 1, 1)
 
         # MFCC -> Bi-LSTM input [B, time, 40]
         mfccs, _ = MFCC.mfcc_collate(batch, n_fft=mfcc_n_fft, hop_length=mfcc_hop_length)
         mfcc = torch.stack([standardize(torch.from_numpy(m).float(), MFCC.time_steps(mfcc_hop_length, n), dims=1)
                             for m, n in zip(mfccs, lengths)])
+        if speaker_stats is not None:
+            mfcc = torch.stack([FeatureExtractor.speaker_normalise(
+                m, speaker_stats["mfcc_mean"][a], speaker_stats["mfcc_std"][a], MFCC.time_steps(mfcc_hop_length, n))
+                for m, a, n in zip(mfcc, actor_ids, lengths)])
         if prosody:  # fixed scales, not standardised per clip (see Prosody)
             extra = torch.stack([torch.from_numpy(Prosody.compute(w.numpy(), n)) for w, n in zip(waveforms, lengths)])
             mfcc = torch.cat([mfcc, extra], dim=1)  # [B, 45, time]
@@ -87,7 +113,8 @@ class FeatureExtractor:
     def collate_fn(self, n_freq_bins, collate=None):
         """The collate function (default: compact_collate) with this extractor's settings filled in."""
         return partial(collate or FeatureExtractor.compact_collate, n_freq_bins=n_freq_bins,
-                       mfcc_n_fft=self.mfcc_n_fft, mfcc_hop_length=self.mfcc_hop_length, prosody=self.prosody)
+                       mfcc_n_fft=self.mfcc_n_fft, mfcc_hop_length=self.mfcc_hop_length, prosody=self.prosody,
+                       speaker_stats=self.speaker_stats)
 
     def precompute(self, subset, n_freq_bins=200):
         """Compute spectrogram, MFCC and waveform ONCE for every sample, and keep them in memory."""
