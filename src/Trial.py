@@ -5,6 +5,9 @@
 # Must run before transformers is imported: loading wav2vec2 asynchronously crashes on Windows.
 import os
 os.environ["HF_DEACTIVATE_ASYNC_LOAD"] = "1"
+# No "hub kernels": otherwise transformers asks the internet for replacement layers at every model.train() / eval()
+# switch, and a dropped connection crashes the run (getaddrinfo failed).
+os.environ["USE_HUB_KERNELS"] = "NO"
 
 import argparse
 from pathlib import Path
@@ -69,8 +72,12 @@ def run_experiment(config_path, resume=False, parentPath=""):
     train_loader, val_loader, _ = feature_extractor.create_loaders(
         train_dataset, val_dataset, test_dataset, precompute_train=not augmentation, seed=cfg["seed"] + int(resume))
 
-    train(model, train_loader, val_loader, optimizer, nn.CrossEntropyLoss(), device,
-          checkpoint_path=checkpoint_path, resume=resume, **cfg["training"])
+    # label_smoothing (not in the paper): the target is no longer 100% for the label, e.g. 0.1 -> about 92% for it and
+    # the rest shared by the other 5 emotions, so clips whose label sounds wrong do not push the model too hard.
+    training = dict(cfg["training"])
+    criterion = nn.CrossEntropyLoss(label_smoothing=training.pop("label_smoothing", 0.0))
+    train(model, train_loader, val_loader, optimizer, criterion, device,
+          checkpoint_path=checkpoint_path, resume=resume, **training)
 
 
 if __name__ == "__main__":

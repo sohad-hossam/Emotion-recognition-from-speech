@@ -46,7 +46,8 @@ class BaselineModel(nn.Module):
     def __init__(self, num_classes=6, mfcc_time_steps=MFCC.MFCC_TIME_STEPS,
                  w2v_name="facebook/wav2vec2-base", dropout=0.1, attention_pooling=False, use_dropout=False,
                  use_alexnet=False, lora=None, cross_attention=False, aux_loss_weight=0.0, layer_mix=False,
-                 cnn_norm=None, lstm_layer_norm=False, use_prosody=False, speaker_adversarial=None):
+                 cnn_norm=None, lstm_layer_norm=False, use_prosody=False, speaker_adversarial=None,
+                 w2v_stats_pooling=False):
         super().__init__()
         if cross_attention and attention_pooling:
             raise ValueError("cross_attention replaces attention_pooling: turn one of them off")
@@ -75,7 +76,14 @@ class BaselineModel(nn.Module):
             self.w2v = get_peft_model(self.w2v, LoraConfig(**lora))
 
         w2v_dim = self.w2v.config.hidden_size  # 768 for wav2vec2-base
-        self.attGate = AttentionGate(feature_dim=256 + 256, wave2Vec_dim=w2v_dim, out_dim=256)
+        # w2v_stats_pooling (not in the paper; attentive statistics pooling, Okabe et al. 2018): instead of a plain mean
+        # over time, a small network scores every wav2vec2 frame, and the weighted mean and weighted std over the speech
+        # frames are joined (768 + 768). The emotional part of the sentence can then count more than its quiet start/end.
+        self.w2v_stats_pooling = w2v_stats_pooling
+        if w2v_stats_pooling:
+            self.w2v_attention = nn.Sequential(nn.Linear(w2v_dim, 128), nn.Tanh(), nn.Linear(128, 1))
+        gate_dim = 2 * w2v_dim if w2v_stats_pooling else w2v_dim
+        self.attGate = AttentionGate(feature_dim=256 + 256, wave2Vec_dim=gate_dim, out_dim=256)
         self.classifier = nn.Linear(256 + 256 + 256, num_classes)
         # cross_attention=True: the CNN and Bi-LSTM features exchange information over time (not in the paper).
         self.cross_attention = SymmetricCrossAttention(dim=256, dropout=dropout) if cross_attention else None
@@ -125,7 +133,10 @@ class BaselineModel(nn.Module):
             w2v_seq = (weights * layers).sum(dim=0)                                         # [B, time, 768]
         else:
             w2v_seq = self.w2v(wave).last_hidden_state                                      # last layer only
-        w2v_feat = w2v_seq.mean(dim=1)  # [B, 768]
+        if self.w2v_stats_pooling:
+            w2v_feat = self.attentive_stats_pooling(w2v_seq, wave)  # [B, 1536]
+        else:
+            w2v_feat = w2v_seq.mean(dim=1)  # [B, 768]
         w2v_feat = self.w2v_dropout(w2v_feat)
 
         weighted_w2v = self.attGate(torch.cat([spec_feature, mfcc_feature], dim=1), w2v_feat)  # [B, 256]
@@ -138,6 +149,23 @@ class BaselineModel(nn.Module):
                               if self.speaker_adversarial is not None else None)
             return logits, cnn_logits, lstm_logits, speaker_logits
         return logits
+
+    def attentive_stats_pooling(self, w2v_seq, wave):
+        """w2v_seq [B, frames, 768] -> [B, 1536]: attention-weighted mean and std over the speech frames."""
+        # The added silence is exactly 0 in the (standardised) waveform, so the speech ends at the last non-zero sample.
+        trailing_zeros = (wave != 0).flip(dims=[1]).float().argmax(dim=1)              # [B]
+        speech_samples = wave.shape[1] - trailing_zeros
+        frames = w2v_seq.shape[1]
+        samples_per_frame = wave.shape[1] // frames                                     # 320 for wav2vec2
+        speech_frames = ((speech_samples + samples_per_frame - 1) // samples_per_frame).clamp(1, frames)
+        padded = torch.arange(frames, device=wave.device)[None, :] >= speech_frames[:, None]  # [B, frames]
+
+        scores = self.w2v_attention(w2v_seq).squeeze(-1).masked_fill(padded, float("-inf"))  # [B, frames]
+        weights = torch.softmax(scores, dim=1).unsqueeze(-1)                                  # sum to 1 over speech
+        mean = (weights * w2v_seq).sum(dim=1)                                                 # [B, 768]
+        var = (weights * (w2v_seq - mean.unsqueeze(1)) ** 2).sum(dim=1)
+        std = var.clamp(min=1e-5).sqrt()                                                      # [B, 768]
+        return torch.cat([mean, std], dim=1)
 
     @classmethod
     def test_shapes(cls, loader, num_classes=6, n=2):
