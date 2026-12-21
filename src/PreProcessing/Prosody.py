@@ -23,9 +23,9 @@ class Prosody:
     F0_MIN, F0_MAX = 65, 500   # Hz, covers male and female voices
     SPEECH_DB = 30             # a frame is speech if it is at most 30 dB below the clip's loudest frame
 
-    # Fixed scales (assumption), so most values fall in about -2..2; checked on training clips
-    LOUDNESS_MEAN_DB, LOUDNESS_STD_DB = -30, 12
-    PITCH_CHANGE_SCALE = 0.05  # octaves per frame
+    # Fixed scales measured on 300 training clips (speech frames), so the values have about mean 0 and spread 1
+    LOUDNESS_MEAN_DB, LOUDNESS_STD_DB = -37, 10
+    PITCH_CHANGE_SCALE = 0.27  # octaves per frame
     LOUD_CHANGE_SCALE = 1.5    # dB per frame
 
     @staticmethod
