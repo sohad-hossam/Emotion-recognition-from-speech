@@ -17,11 +17,13 @@ set_seed()
 
 ADVERSARY_RAMP_EPOCHS = 5  # speaker-adversarial training: epochs until the gradient reversal reaches its full weight
 
-def build_optimizer(model, w2v_lr=1e-5, alex_net_lr=None, new_lr=1e-4, weight_decay=0.01):
+def build_optimizer(model, w2v_lr=1e-5, alex_net_lr=None, new_lr=1e-4, weight_decay=0.01, layer_mix_lr=None):
     """AdamW with two learning rates: small for pretrained wav2vec2, larger for the new layers.
 
     The paper does not give the optimizer or learning rates; these are assumptions.
     AdamW with weight decay 0.01 follows the CA-MSER code (AdamW's default).
+    layer_mix_lr: own learning rate (and no weight decay) for the 13 layer-mix weights. At new_lr they would barely
+    move away from an equal average in one run. None -> they use new_lr like the other new layers.
     """
     # Freeze wav2vec2's first convolution layers. Its transformer layers are still trained.
     model.w2v.freeze_feature_encoder()
@@ -41,6 +43,10 @@ def build_optimizer(model, w2v_lr=1e-5, alex_net_lr=None, new_lr=1e-4, weight_de
         pretrained_ids = {id(p) for p in model.cnn.alexnet.features.parameters()}
         groups[1]["params"] = [p for p in new_params if id(p) not in pretrained_ids]
         groups.append({"params": [p for p in new_params if id(p) in pretrained_ids], "lr": alex_net_lr})
+
+    if layer_mix_lr is not None and model.layer_mix:
+        groups[1]["params"] = [p for p in groups[1]["params"] if p is not model.layer_weights]
+        groups.append({"params": [model.layer_weights], "lr": layer_mix_lr, "weight_decay": 0.0})
 
     # AdamW applies weight decay separately from the adaptive step (unlike Adam's weight_decay).
     return torch.optim.AdamW(groups, weight_decay=weight_decay)

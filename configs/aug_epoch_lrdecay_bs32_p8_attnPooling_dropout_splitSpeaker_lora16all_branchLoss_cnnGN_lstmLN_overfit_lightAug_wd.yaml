@@ -1,0 +1,36 @@
+# aug_epoch_lrdecay_bs32_p8_attnPooling_dropout_splitSpeaker_lora16all_branchLoss_cnnGN_lstmLN_overfit
+# with three regularisers back (the only changes): light augmentation (low chances), weight decay 0.01
+# and LoRA dropout 0.1. Still OFF: dropout in the CNN / Bi-LSTM / classifier, lr decay.
+seed: 42
+batch_size: 32
+
+split:
+  by_speaker: true     # test actors are never heard in training
+
+model:
+  attention_pooling: true
+  use_dropout: false   # OFF
+  use_alexnet: false
+  cnn_norm: group      # GroupNorm (32 groups) after each conv, LayerNorm before the CNN's final ReLU
+  lstm_layer_norm: true # LayerNorm before the Bi-LSTM's final ReLU
+  aux_loss_weight: 0.5 # CNN and Bi-LSTM also guess the emotion alone; their losses count half as much as the main one
+  lora:                # wav2vec2 is frozen, only the LoRA matrices are trained
+    r: 16
+    lora_alpha: 32
+    lora_dropout: 0.1  # BACK (overfit run: 0.0)
+    target_modules: [q_proj, k_proj, v_proj, out_proj, intermediate_dense, output_dense]
+
+augmentation:          # BACK, but light: chance of each change per clip, drawn again every epoch
+  pitch_p: 0.2         # was 0.5 in the GroupNorm run
+  speed_p: 0.2         # was 0.5
+  noise_p: 0.1         # was 0.3
+
+optimizer:
+  w2v_lr: 5e-4         # only the LoRA matrices
+  new_lr: 1e-4         # layers trained from scratch
+  weight_decay: 0.01   # BACK (overfit run: 0.0)
+
+training:
+  num_epochs: 100      # maximum; early stopping usually ends the run sooner
+  patience: 20
+  lr_decay: false      # OFF
