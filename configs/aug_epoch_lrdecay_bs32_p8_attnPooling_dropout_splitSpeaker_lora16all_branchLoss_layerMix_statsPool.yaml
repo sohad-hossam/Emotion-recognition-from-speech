@@ -1,5 +1,6 @@
-# aug_epoch_lrdecay_bs32_p8_attnPooling_dropout_splitSpeaker_lora16all_branchLoss (best so far, test 0.707) with two
-# changes to how wav2vec2's output becomes one vector:
+# aug_epoch_lrdecay_bs32_p8_attnPooling_dropout_splitSpeaker_lora16all_branchLoss (best so far, test 0.707) with the
+# light settings of the lightAug_wd run (no dropout in CNN / Bi-LSTM / classifier, light augmentation, no lr decay)
+# and two changes to how wav2vec2's output becomes one vector:
 # 1. layer mix: learned weighted average of all 13 wav2vec2 layers instead of only the last one (as in SUPERB)
 # 2. attentive statistics pooling: attention-weighted mean + std over the speech frames instead of a plain mean
 # and one change to the loss: 3. label smoothing 0.1
@@ -11,7 +12,7 @@ split:
 
 model:
   attention_pooling: true
-  use_dropout: true    # 0.5 between the Bi-LSTM layers, 0.1 on the features
+  use_dropout: false   # OFF (as in the lightAug_wd run)
   use_alexnet: false
   aux_loss_weight: 0.5 # CNN and Bi-LSTM also guess the emotion alone; their losses count half as much as the main one
   lora:                # wav2vec2 is frozen, only the LoRA matrices are trained
@@ -22,10 +23,10 @@ model:
   layer_mix: true          # NEW
   w2v_stats_pooling: true  # NEW: wav2vec2 vector is 1536 (mean + std), the attention gate grows with it
 
-augmentation:          # chance of each change per clip, drawn again every epoch
-  pitch_p: 0.5
-  speed_p: 0.5
-  noise_p: 0.3
+augmentation:          # light: chance of each change per clip, drawn again every epoch
+  pitch_p: 0.2
+  speed_p: 0.2
+  noise_p: 0.1
 
 optimizer:
   w2v_lr: 5e-4         # only the LoRA matrices
@@ -35,6 +36,6 @@ optimizer:
 
 training:
   num_epochs: 100      # maximum; early stopping usually ends the run sooner
-  patience: 8          # stop after this many epochs without a better val accuracy
-  lr_decay: true
+  patience: 20         # stop after this many epochs without a better val accuracy
+  lr_decay: false      # OFF (as in the lightAug_wd run)
   label_smoothing: 0.1 # NEW: targets about 92% for the label instead of 100% (CREMA-D labels are noisy)
