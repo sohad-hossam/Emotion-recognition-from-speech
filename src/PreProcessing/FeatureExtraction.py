@@ -1,3 +1,4 @@
+import os
 from functools import partial
 
 import numpy as np
@@ -131,7 +132,7 @@ class FeatureExtractor:
         return spec, mfcc.to(device), wave.to(device), y.to(device)
 
     def create_loaders(self, train_dataset, val_dataset, test_dataset, n_freq_bins=200,
-                       precompute_train=True, num_workers=4, seed=42):
+                       precompute_train=True, num_workers=None, seed=42, train_batch_sampler=None):
         """Build the loaders. Validation and test features are always computed once and kept in memory.
 
         precompute_train=True:  same for training (fast, but every epoch sees identical data).
@@ -141,13 +142,17 @@ class FeatureExtractor:
         """
         # Own generator: creating a different model cannot change the shuffling or augmentation.
         generator = torch.Generator().manual_seed(seed)
+        if num_workers is None:  # 8 on a machine with many CPU threads (laptop: 22), 4 on Kaggle (4 threads)
+            num_workers = min(8, max(4, (os.cpu_count() or 8) // 2))
+        # train_batch_sampler (e.g. Dataset.ActorEmotionBatches) decides the batches itself instead of batch_size + shuffle.
+        batching = (dict(batch_sampler=train_batch_sampler) if train_batch_sampler is not None else
+                    dict(batch_size=self.batch_size, shuffle=True, generator=generator))
         if precompute_train:
-            train_loader = DataLoader(self.precompute(train_dataset, n_freq_bins), batch_size=self.batch_size, shuffle=True, pin_memory=True,
-                                      generator=generator)
+            train_loader = DataLoader(self.precompute(train_dataset, n_freq_bins), pin_memory=True, **batching)
         else:
-            train_loader = DataLoader(train_dataset, batch_size=self.batch_size, shuffle=True, pin_memory=True,
+            train_loader = DataLoader(train_dataset, pin_memory=True,
                                       collate_fn=self.collate_fn(n_freq_bins, FeatureExtractor.numpy_collate), num_workers=num_workers,
-                                      persistent_workers=num_workers > 0, generator=generator)
+                                      persistent_workers=num_workers > 0, **batching)
         val_loader = DataLoader(self.precompute(val_dataset, n_freq_bins), batch_size=self.batch_size, shuffle=False, pin_memory=True)
         test_loader = DataLoader(self.precompute(test_dataset, n_freq_bins), batch_size=self.batch_size, shuffle=False, pin_memory=True)
 

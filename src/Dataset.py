@@ -3,7 +3,7 @@ from pathlib import Path
 import soundfile as sf
 import torch
 from sklearn.model_selection import train_test_split
-from torch.utils.data import Dataset, Subset
+from torch.utils.data import Dataset, Sampler, Subset
 
 from .PreProcessing.ProcessingWaves import PROCESSED_DIR
 
@@ -93,6 +93,41 @@ class WithActorIndex(Dataset):
     def __getitem__(self, index):
         waveform, label = self.subset[index]
         return waveform, label, self.actor_of[index]
+
+
+class ActorEmotionBatches(Sampler):
+    """Training batches for speaker_norm_fused: `actors` random actors x `per_emotion` clips of each of the 6 emotions
+    (default 3 x 2 x 6 = 36 clips). Every actor's part of a batch has the same emotion mix, as all of an actor's clips
+    have at test time, so the actor's batch average describes the voice, not an emotion.
+
+    dataset: a WithActorIndex. shared_augmentation=True: yields (index, seed) pairs with one seed per actor in the
+    batch, so AugmentedDataset gives all of that actor's clips the same pitch / speed change (one consistent voice).
+    """
+
+    def __init__(self, dataset, actors=3, per_emotion=2, seed=42, shared_augmentation=False):
+        files, file_index = dataset.subset.dataset.files, dataset.subset.indices
+        groups = {}
+        for position, (i, actor) in enumerate(zip(file_index, dataset.actor_of)):
+            groups.setdefault(actor, [[] for _ in EMOTION_TO_LABEL])[label_from_file(files[i])].append(position)
+        self.groups = list(groups.values())  # [actor][emotion] -> positions in dataset
+        self.actors, self.per_emotion = actors, per_emotion
+        self.shared_augmentation = shared_augmentation
+        self.batch_count = len(dataset) // (actors * per_emotion * len(EMOTION_TO_LABEL))  # about one epoch of clips
+        self.generator = torch.Generator().manual_seed(seed)
+
+    def __len__(self):
+        return self.batch_count
+
+    def __iter__(self):
+        g = self.generator  # keeps its state, so every epoch gets new batches
+        for _ in range(self.batch_count):
+            batch = []
+            for actor in torch.randperm(len(self.groups), generator=g)[:self.actors].tolist():
+                voice_seed = torch.randint(2**62, (1,), generator=g).item()
+                for clips in self.groups[actor]:
+                    for k in torch.randperm(len(clips), generator=g)[:self.per_emotion].tolist():
+                        batch.append((clips[k], voice_seed) if self.shared_augmentation else clips[k])
+            yield batch
 
 
 def datasetSplitting(processed_dir=PROCESSED_DIR, by_speaker=False):

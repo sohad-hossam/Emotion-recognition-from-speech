@@ -36,19 +36,31 @@ class AugmentedDataset(Dataset):
         return len(self.base)
 
     def __getitem__(self, index):
-        waveform, label, *speaker = self.base[index]  # speaker: only with WithSpeaker
+        # index can be (index, voice_seed) from Dataset.ActorEmotionBatches: clips with the same voice_seed (one actor
+        # in one batch) get the same pitch / speed change, so they still sound like one voice. Noise stays per clip.
+        voice_seed = None
+        if isinstance(index, tuple):
+            index, voice_seed = index
+        waveform, label, *speaker = self.base[index]  # speaker: only with WithSpeaker / WithActorIndex
         if self.every_epoch:
             # New numbers on every read. PyTorch seeds each DataLoader worker differently.
             rng = np.random.default_rng(torch.randint(2**63 - 1, (1,)).item())
         else:
             # One generator per clip, so every run creates the same augmented data.
             rng = np.random.default_rng([self.seed, index])
-        # Always draw both values, so a clip gets the same changes whichever switches are on.
-        n_steps = rng.uniform(-self.MAX_SEMITONES, self.MAX_SEMITONES)
-        rate = rng.uniform(*self.SPEED_RANGE)
+        if voice_seed is None:
+            # Always draw both values, so a clip gets the same changes whichever switches are on.
+            n_steps = rng.uniform(-self.MAX_SEMITONES, self.MAX_SEMITONES)
+            rate = rng.uniform(*self.SPEED_RANGE)
 
-        # One separate draw per change, so a clip can get any mix of them, or none.
-        do_pitch, do_speed, do_noise = rng.random(3) < (self.pitch_p, self.speed_p, self.noise_p)
+            # One separate draw per change, so a clip can get any mix of them, or none.
+            do_pitch, do_speed, do_noise = rng.random(3) < (self.pitch_p, self.speed_p, self.noise_p)
+        else:
+            voice = np.random.default_rng(voice_seed)
+            n_steps = voice.uniform(-self.MAX_SEMITONES, self.MAX_SEMITONES)
+            rate = voice.uniform(*self.SPEED_RANGE)
+            do_pitch, do_speed = voice.random(2) < (self.pitch_p, self.speed_p)
+            do_noise = rng.random() < self.noise_p
 
         x = waveform.numpy()
         length = speech_length(waveform)  # where the speech ends and the added silence starts

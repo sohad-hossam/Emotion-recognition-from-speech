@@ -36,6 +36,13 @@ class GradientReversal(torch.autograd.Function):
         return -ctx.scale * grad, None
 
 
+def remove_speaker_mean(x, speaker):
+    """Subtract from every row of x [N, D] the mean of all rows with the same speaker [N]."""
+    _, inverse, counts = torch.unique(speaker, return_inverse=True, return_counts=True)
+    sums = torch.zeros(len(counts), x.shape[1], device=x.device, dtype=x.dtype).index_add_(0, inverse, x)
+    return x - (sums / counts.unsqueeze(1).to(x.dtype))[inverse]
+
+
 class BaselineModel(nn.Module):
     """Spectrogram->CNN, MFCC->Bi-LSTM, waveform->wav2vec2, fused by the Attention Gate.
 
@@ -47,7 +54,7 @@ class BaselineModel(nn.Module):
                  w2v_name="facebook/wav2vec2-base", dropout=0.1, attention_pooling=False, use_dropout=False,
                  use_alexnet=False, lora=None, cross_attention=False, aux_loss_weight=0.0, layer_mix=False,
                  cnn_norm=None, lstm_layer_norm=False, use_prosody=False, speaker_adversarial=None,
-                 w2v_stats_pooling=False):
+                 w2v_stats_pooling=False, speaker_norm_fused=False):
         super().__init__()
         if cross_attention and attention_pooling:
             raise ValueError("cross_attention replaces attention_pooling: turn one of them off")
@@ -113,9 +120,30 @@ class BaselineModel(nn.Module):
             self.speaker_head = nn.Sequential(nn.Linear(256 + 256 + 256, 256), nn.ReLU(),
                                               nn.Linear(256, speaker_adversarial["num_speakers"]))
 
-    def forward(self, spectrogram, mfcc, wave, return_branches=False):
+        # speaker_norm_fused (not in the paper): the classifier sees the 768 fused features minus the actor's average,
+        # so how an actor always sounds is removed and mostly the emotion is left. Training: average over the actor's
+        # clips in the batch (balanced batches, see Dataset.ActorEmotionBatches). Val/test: average over ALL the
+        # actor's clips (see Training.run_epoch). Only actor IDs are used, never val/test labels.
+        self.speaker_norm_fused = speaker_norm_fused
+
+    def forward(self, spectrogram, mfcc, wave, return_branches=False, speaker=None):
         """return_branches=True: also return the CNN's, the Bi-LSTM's and the speaker classifier's guesses
-        (each None when it is off): (logits, cnn_logits, lstm_logits, speaker_logits)."""
+        (each None when it is off): (logits, cnn_logits, lstm_logits, speaker_logits).
+        speaker [B]: actor of each clip; with speaker_norm_fused, each actor's average in this batch is removed."""
+        fused, spec_feature, mfcc_feature = self.fuse(spectrogram, mfcc, wave)
+        if self.speaker_norm_fused and speaker is not None:
+            fused = remove_speaker_mean(fused, speaker)
+        logits = self.classifier(self.classifier_dropout(fused))
+        if return_branches:
+            cnn_logits = self.cnn_head(spec_feature) if self.aux_loss_weight > 0 else None
+            lstm_logits = self.lstm_head(mfcc_feature) if self.aux_loss_weight > 0 else None
+            speaker_logits = (self.speaker_head(GradientReversal.apply(fused, self.adversary_scale))
+                              if self.speaker_adversarial is not None else None)
+            return logits, cnn_logits, lstm_logits, speaker_logits
+        return logits
+
+    def fuse(self, spectrogram, mfcc, wave):
+        """The 768 fused features before the classifier, and the CNN's and the Bi-LSTM's own 256."""
         spec_feature, mfcc_feature = self.cnn(spectrogram), self.lstm(mfcc)
         if self.cross_attention is not None:  # time sequences -> one vector each
             # Added silence is exactly 0 in every frequency bin / MFCC.
@@ -141,14 +169,7 @@ class BaselineModel(nn.Module):
 
         weighted_w2v = self.attGate(torch.cat([spec_feature, mfcc_feature], dim=1), w2v_feat)  # [B, 256]
         fused = torch.cat([spec_feature, mfcc_feature, weighted_w2v], dim=1)
-        logits = self.classifier(self.classifier_dropout(fused))
-        if return_branches:
-            cnn_logits = self.cnn_head(spec_feature) if self.aux_loss_weight > 0 else None
-            lstm_logits = self.lstm_head(mfcc_feature) if self.aux_loss_weight > 0 else None
-            speaker_logits = (self.speaker_head(GradientReversal.apply(fused, self.adversary_scale))
-                              if self.speaker_adversarial is not None else None)
-            return logits, cnn_logits, lstm_logits, speaker_logits
-        return logits
+        return fused, spec_feature, mfcc_feature
 
     def attentive_stats_pooling(self, w2v_seq, wave):
         """w2v_seq [B, frames, 768] -> [B, 1536]: attention-weighted mean and std over the speech frames."""

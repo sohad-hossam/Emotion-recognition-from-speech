@@ -16,7 +16,8 @@ import torch
 import torch.nn as nn
 import yaml
 
-from src.Dataset import datasetSplitting, EMOTION_TO_LABEL, WithActorIndex, WithSpeaker
+from src.Dataset import (datasetSplitting, ActorEmotionBatches, EMOTION_TO_LABEL, speaker_from_file, WithActorIndex,
+                         WithSpeaker)
 from src.Models.BaseLineModel import BaselineModel
 from src.PreProcessing.Augmentation import AugmentedDataset
 from src.PreProcessing.FeatureExtraction import FeatureExtractor
@@ -67,6 +68,17 @@ def run_experiment(config_path, resume=False, parentPath=""):
                                                     for d in (train_dataset, val_dataset, test_dataset))
 
     augmentation = cfg.get("augmentation")
+    train_batch_sampler = None
+    if cfg["model"].get("speaker_norm_fused"):  # the fused features minus each actor's average (see BaselineModel)
+        if adversarial or speaker_stats is not None:
+            raise ValueError("speaker_norm_fused cannot be combined with speaker_adversarial or speaker_norm")
+        actors = sorted({speaker_from_file(f) for f in train_dataset.dataset.files})
+        train_dataset, val_dataset, test_dataset = (WithActorIndex(d, actors)
+                                                    for d in (train_dataset, val_dataset, test_dataset))
+        # Balanced batches: 3 actors x 2 clips of each emotion; one pitch / speed change per actor and batch.
+        train_batch_sampler = ActorEmotionBatches(train_dataset, seed=cfg["seed"] + int(resume),
+                                                  shared_augmentation=bool(augmentation))
+
     if augmentation:  # training data only, new changes every epoch
         train_dataset = AugmentedDataset(train_dataset, every_epoch=True, **augmentation)
 
@@ -80,7 +92,8 @@ def run_experiment(config_path, resume=False, parentPath=""):
     # With augmentation, the training features must be computed again in every epoch.
     # When resuming, another seed avoids repeating the shuffling and augmentation of the first epochs.
     train_loader, val_loader, _ = feature_extractor.create_loaders(
-        train_dataset, val_dataset, test_dataset, precompute_train=not augmentation, seed=cfg["seed"] + int(resume))
+        train_dataset, val_dataset, test_dataset, precompute_train=not augmentation, seed=cfg["seed"] + int(resume),
+        train_batch_sampler=train_batch_sampler)
 
     # label_smoothing (not in the paper): the target is no longer 100% for the label, e.g. 0.1 -> about 92% for it and
     # the rest shared by the other 5 emotions, so clips whose label sounds wrong do not push the model too hard.

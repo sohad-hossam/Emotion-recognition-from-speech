@@ -1,6 +1,6 @@
 # aug_epoch_lrdecay_bs32_p8_attnPooling_dropout_splitSpeaker_lora16all_branchLoss_cnnGN_lstmLN_overfit
 # with three regularisers back (the only changes): light augmentation (low chances), weight decay 0.01
-# and LoRA dropout 0.1. Still OFF: dropout in the CNN / Bi-LSTM / classifier, lr decay.
+# and LoRA dropout 0.1. Still OFF: dropout in the CNN / Bi-LSTM / classifier, lr decay. Plus label smoothing 0.1.
 seed: 42
 batch_size: 32
 
@@ -34,3 +34,4 @@ training:
   num_epochs: 100      # maximum; early stopping usually ends the run sooner
   patience: 20
   lr_decay: false      # OFF
+  label_smoothing: 0.1 # NEW: targets about 92% for the label instead of 100% (CREMA-D labels are noisy)
