@@ -1,0 +1,34 @@
+# aug_epoch_lrdecay_bs32_p8_attnPooling_dropout_splitSpeaker_lora16all_branchLoss_cnnGN_lstmLN
+# overfit test: every regulariser off (no augmentation, no dropout, no LoRA dropout, no lr decay,
+# no weight decay) to see if the model can learn the training set almost perfectly.
+# (The name keeps the GroupNorm run's prefix so the runs sort together; "aug", "lrdecay" and "dropout" are OFF here.)
+seed: 42
+batch_size: 32
+
+split:
+  by_speaker: true     # test actors are never heard in training
+
+model:
+  attention_pooling: true
+  use_dropout: false   # OFF (was true)
+  use_alexnet: false
+  cnn_norm: group      # GroupNorm (32 groups) after each conv, LayerNorm before the CNN's final ReLU
+  lstm_layer_norm: true # LayerNorm before the Bi-LSTM's final ReLU
+  aux_loss_weight: 0.5 # CNN and Bi-LSTM also guess the emotion alone; their losses count half as much as the main one
+  lora:                # wav2vec2 is frozen, only the LoRA matrices are trained
+    r: 16
+    lora_alpha: 32
+    lora_dropout: 0.0  # OFF (was 0.1)
+    target_modules: [q_proj, k_proj, v_proj, out_proj, intermediate_dense, output_dense]
+
+# no augmentation section: OFF (was pitch 0.5, speed 0.5, noise 0.3)
+
+optimizer:
+  w2v_lr: 5e-4         # only the LoRA matrices
+  new_lr: 1e-4         # layers trained from scratch
+  weight_decay: 0.0    # OFF (was 0.01)
+
+training:
+  num_epochs: 100      # maximum; early stopping usually ends the run sooner
+  patience: 20         # was 8: give train time to reach ~100% even when val stops improving
+  lr_decay: false      # OFF (was true)
