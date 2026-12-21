@@ -13,7 +13,7 @@ import torch
 import torch.nn as nn
 import yaml
 
-from src.Dataset import datasetSplitting, EMOTION_TO_LABEL
+from src.Dataset import datasetSplitting, EMOTION_TO_LABEL, WithSpeaker
 from src.Models.BaseLineModel import BaselineModel
 from src.PreProcessing.Augmentation import AugmentedDataset
 from src.PreProcessing.FeatureExtraction import FeatureExtractor
@@ -48,11 +48,17 @@ def run_experiment(config_path, resume=False, parentPath=""):
     WavesPreProcessing()  # prepares the 3-second clips; skips the ones that already exist
     train_dataset, val_dataset, test_dataset = datasetSplitting(**cfg.get("split", {}))  # random split by default
 
+    adversarial = cfg["model"].get("speaker_adversarial")
+    if adversarial:  # training clips also carry the actor
+        train_dataset = WithSpeaker(train_dataset)
+        if len(train_dataset.speakers) != adversarial["num_speakers"]:
+            raise ValueError(f"num_speakers is {adversarial['num_speakers']}, but training has {len(train_dataset.speakers)} actors")
+
     augmentation = cfg.get("augmentation")
     if augmentation:  # training data only, new changes every epoch
         train_dataset = AugmentedDataset(train_dataset, every_epoch=True, **augmentation)
 
-    feature_extractor = FeatureExtractor(batch_size=cfg["batch_size"])
+    feature_extractor = FeatureExtractor(batch_size=cfg["batch_size"], prosody=cfg["model"].get("use_prosody", False))
     model = BaselineModel(num_classes=len(EMOTION_TO_LABEL),
                           mfcc_time_steps=feature_extractor.mfcc_time_steps, **cfg["model"]).to(device)
     optimizer = build_optimizer(model, **cfg["optimizer"])

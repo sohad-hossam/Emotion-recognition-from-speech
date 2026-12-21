@@ -1,0 +1,33 @@
+# aug_epoch_lrdecay_bs32_p8_attnPooling_dropout_splitSpeaker_lora_branchLoss + learned mix of all wav2vec2 layers
+seed: 42
+batch_size: 32
+
+split:
+  by_speaker: true     # test actors are never heard in training
+
+model:
+  attention_pooling: true
+  use_dropout: true    # 0.5 between the Bi-LSTM layers, 0.1 on the features
+  use_alexnet: false
+  aux_loss_weight: 0.5 # CNN and Bi-LSTM also guess the emotion alone; their losses count half as much as the main one
+  layer_mix: true      # learned mix of all 13 wav2vec2 layers instead of only the last one
+  lora:                # wav2vec2 is frozen, only the LoRA matrices are trained
+    r: 8               # size of the small matrices
+    lora_alpha: 16     # strength of the correction (scaled by lora_alpha / r)
+    lora_dropout: 0.1
+    target_modules: [q_proj, v_proj]  # attention layers that get LoRA
+
+augmentation:          # chance of each change per clip, drawn again every epoch
+  pitch_p: 0.5
+  speed_p: 0.5
+  noise_p: 0.3
+
+optimizer:
+  w2v_lr: 1e-4         # now only the LoRA matrices: new weights, so larger steps than 1e-5
+  new_lr: 1e-4         # layers trained from scratch (and the 13 layer weights)
+  weight_decay: 0.01
+
+training:
+  num_epochs: 100      # maximum; early stopping usually ends the run sooner
+  patience: 8          # stop after this many epochs without a better val accuracy
+  lr_decay: true

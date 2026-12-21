@@ -52,6 +52,31 @@ class CremaDataset(Dataset):
         return waveform, label_from_file(current_audio_file)
 
 
+def speaker_from_file(audio_file):
+    # The first part of the file name is the actor: 1001_DFA_ANG_XX.wav
+    return audio_file.stem.split("_")[0]
+
+
+class WithSpeaker(Dataset):
+    """The clips of `subset` (from datasetSplitting), each as (waveform, label, speaker index).
+
+    Speaker indices are 0..number of actors in the subset - 1. Needed for speaker-adversarial training.
+    """
+
+    def __init__(self, subset):
+        self.subset = subset
+        actors = [speaker_from_file(subset.dataset.files[i]) for i in subset.indices]
+        self.speakers = sorted(set(actors))
+        self.speaker_of = [self.speakers.index(a) for a in actors]
+
+    def __len__(self):
+        return len(self.subset)
+
+    def __getitem__(self, index):
+        waveform, label = self.subset[index]
+        return waveform, label, self.speaker_of[index]
+
+
 def datasetSplitting(processed_dir=PROCESSED_DIR, by_speaker=False):
     """Split into 70% train / 10% validation / 20% test.
 
@@ -62,8 +87,7 @@ def datasetSplitting(processed_dir=PROCESSED_DIR, by_speaker=False):
     indices = list(range(len(dataset)))
 
     if by_speaker:
-        # The first part of the file name is the actor: 1001_DFA_ANG_XX.wav
-        speakers = [f.stem.split("_")[0] for f in dataset.files]
+        speakers = [speaker_from_file(f) for f in dataset.files]
         train_val_speakers, test_speakers = train_test_split(sorted(set(speakers)), test_size=0.2, random_state=42)
         train_speakers, val_speakers = train_test_split(train_val_speakers, test_size=0.125, random_state=42)
         print(f"Speakers: {len(train_speakers)} train, {len(test_speakers)} test, {len(val_speakers)} validation")

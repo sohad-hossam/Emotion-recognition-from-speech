@@ -5,6 +5,7 @@ import torch
 from torch.utils.data import DataLoader, TensorDataset
 
 from .MFCC import MFCC
+from .Prosody import Prosody
 from .Spectrogram import Spectrogram
 
 
@@ -15,8 +16,9 @@ def speech_length(waveform):
 
 
 class FeatureExtractor:
-    def __init__(self, batch_size=16, mfcc_n_fft=MFCC.N_FFT, mfcc_hop_length=MFCC.HOP_LENGTH):
+    def __init__(self, batch_size=16, mfcc_n_fft=MFCC.N_FFT, mfcc_hop_length=MFCC.HOP_LENGTH, prosody=False):
         self.batch_size = batch_size
+        self.prosody = prosody  # True: add the 5 prosody values to every MFCC frame (see Prosody)
         # MFCC window and hop, e.g. MFCC.LIBROSA_N_FFT / MFCC.LIBROSA_HOP_LENGTH for the original
         # setting, or MFCC.REPO_N_FFT / MFCC.REPO_HOP_LENGTH for the CA-MSER repo's.
         self.mfcc_n_fft = mfcc_n_fft
@@ -39,9 +41,12 @@ class FeatureExtractor:
         return out
 
     @staticmethod
-    def final_collate(batch, n_freq_bins=200, mfcc_n_fft=MFCC.N_FFT, mfcc_hop_length=MFCC.HOP_LENGTH):
-        """Returns (spectrogram, mfcc, waveform, label) for the SAME samples."""
-        waveforms, labels = zip(*batch)
+    def final_collate(batch, n_freq_bins=200, mfcc_n_fft=MFCC.N_FFT, mfcc_hop_length=MFCC.HOP_LENGTH, prosody=False):
+        """Returns (spectrogram, mfcc, waveform, label) for the SAME samples, + speaker if the clips carry one.
+
+        prosody=True: 5 prosody values are added to the 40 MFCCs of every frame (Bi-LSTM input 45).
+        """
+        waveforms, labels, *speakers = zip(*batch)
         standardize = FeatureExtractor.standardize
         lengths = [speech_length(w) for w in waveforms]
 
@@ -55,6 +60,9 @@ class FeatureExtractor:
         mfccs, _ = MFCC.mfcc_collate(batch, n_fft=mfcc_n_fft, hop_length=mfcc_hop_length)
         mfcc = torch.stack([standardize(torch.from_numpy(m).float(), MFCC.time_steps(mfcc_hop_length, n), dims=1)
                             for m, n in zip(mfccs, lengths)])
+        if prosody:  # fixed scales, not standardised per clip (see Prosody)
+            extra = torch.stack([torch.from_numpy(Prosody.compute(w.numpy(), n)) for w, n in zip(waveforms, lengths)])
+            mfcc = torch.cat([mfcc, extra], dim=1)  # [B, 45, time]
         mfcc = mfcc.transpose(1, 2).contiguous()
 
         # Raw waveform -> wav2vec2 input [B, 48000]
@@ -62,13 +70,14 @@ class FeatureExtractor:
         wave = torch.stack([standardize(w, n, dims=0) for w, n in zip(waveforms, lengths)])
 
         y = torch.tensor(labels, dtype=torch.long)
-        return spec, mfcc, wave, y
+        speaker = [torch.tensor(speakers[0], dtype=torch.long)] if speakers else []  # only for speaker-adversarial training
+        return spec, mfcc, wave, y, *speaker
 
     @staticmethod
     def compact_collate(batch, **options):
         """final_collate, but keeps 1 of the 3 identical channels as float16 to save RAM."""
-        spec, mfcc, wave, y = FeatureExtractor.final_collate(batch, **options)
-        return spec[:, :1].half(), mfcc, wave, y
+        spec, *rest = FeatureExtractor.final_collate(batch, **options)
+        return spec[:, :1].half(), *rest
 
     @staticmethod
     def numpy_collate(batch, **options):
@@ -78,18 +87,13 @@ class FeatureExtractor:
     def collate_fn(self, n_freq_bins, collate=None):
         """The collate function (default: compact_collate) with this extractor's settings filled in."""
         return partial(collate or FeatureExtractor.compact_collate, n_freq_bins=n_freq_bins,
-                       mfcc_n_fft=self.mfcc_n_fft, mfcc_hop_length=self.mfcc_hop_length)
+                       mfcc_n_fft=self.mfcc_n_fft, mfcc_hop_length=self.mfcc_hop_length, prosody=self.prosody)
 
     def precompute(self, subset, n_freq_bins=200):
         """Compute spectrogram, MFCC and waveform ONCE for every sample, and keep them in memory."""
         loader = DataLoader(subset, batch_size=64, shuffle=False, collate_fn=self.collate_fn(n_freq_bins))
-        specs, mfccs, waves, ys = [], [], [], []
-        for spec, mfcc, wave, y in loader:
-            specs.append(spec)
-            mfccs.append(mfcc)
-            waves.append(wave)
-            ys.append(y)
-        return TensorDataset(torch.cat(specs), torch.cat(mfccs), torch.cat(waves), torch.cat(ys))
+        parts = list(zip(*loader))  # (all spec batches, all mfcc batches, ...)
+        return TensorDataset(*(torch.cat(p) for p in parts))
 
     @staticmethod
     def to_model_inputs(spec, mfcc, wave, y, device):
@@ -120,7 +124,7 @@ class FeatureExtractor:
         val_loader = DataLoader(self.precompute(val_dataset, n_freq_bins), batch_size=self.batch_size, shuffle=False, pin_memory=True)
         test_loader = DataLoader(self.precompute(test_dataset, n_freq_bins), batch_size=self.batch_size, shuffle=False, pin_memory=True)
 
-        spec, mfcc, wave, y = next(iter(train_loader))
+        spec, mfcc, wave, y, *_ = next(iter(train_loader))
         print("features precomputed" if precompute_train else "training features computed every epoch")
         print(f"Spectrogram: {spec.shape} (1 channel, float16; expanded to 3 channels before the model)")
         print(f"MFCC:        {mfcc.shape}")
