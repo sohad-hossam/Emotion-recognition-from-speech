@@ -36,7 +36,7 @@ class AugmentedDataset(Dataset):
         return len(self.base)
 
     def __getitem__(self, index):
-        waveform, label = self.base[index]
+        waveform, label, *speaker = self.base[index]  # speaker: only with WithSpeaker
         if self.every_epoch:
             # New numbers on every read. PyTorch seeds each DataLoader worker differently.
             rng = np.random.default_rng(torch.randint(2**63 - 1, (1,)).item())
@@ -67,7 +67,7 @@ class AugmentedDataset(Dataset):
         # Keep the added silence exactly 0, as in the original clips.
         x = np.where(np.arange(len(x)) < length, x, 0)
 
-        return torch.from_numpy(x).float(), label
+        return torch.from_numpy(x).float(), label, *speaker
 
 
 def add_augmented_copy(train_dataset, pitch=True, speed=True, every_epoch=False):

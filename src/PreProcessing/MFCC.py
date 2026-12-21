@@ -35,8 +35,8 @@ class MFCC:
 
     @staticmethod
     def mfcc_collate(batch, n_fft=N_FFT, hop_length=HOP_LENGTH):
-        # Each item is expected to be (waveform, label).
-        waveforms, labels = zip(*batch)
+        # Each item is expected to be (waveform, label), optionally followed by the speaker.
+        waveforms, labels, *_ = zip(*batch)
 
         mfccs = []
 

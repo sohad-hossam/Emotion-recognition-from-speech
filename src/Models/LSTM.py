@@ -13,7 +13,7 @@ class BiLSTM(nn.Module):
     """
 
     def __init__(self, input_size=40, hidden_size=256, num_layers=2,
-                 time_steps=301, out_dim=256, lstm_dropout=0.0, attention_pooling=False):
+                 time_steps=301, out_dim=256, lstm_dropout=0.0, attention_pooling=False, layer_norm=False):
         super().__init__()
         self.attention_pooling = attention_pooling
         self.lstm = nn.LSTM(
@@ -35,6 +35,9 @@ class BiLSTM(nn.Module):
             self.fc = nn.Linear(time_steps * 2 * hidden_size, out_dim)  # your current line
     
         self.relu = nn.ReLU()
+        # Enhancement (not in the paper): LayerNorm before the final ReLU, so no output feature
+        # stays 0 for every clip (dead ReLU). Off = nn.Identity (no weights), so old checkpoints still load.
+        self.norm = nn.LayerNorm(out_dim) if layer_norm else nn.Identity()
 
     def forward(self, x):                      # x: [batch, time, n_mfcc]
         out, _ = self.lstm(x)                  # [batch, time, 2*hidden]
@@ -48,7 +51,7 @@ class BiLSTM(nn.Module):
         else:
             out = torch.flatten(out, start_dim=1)  # [batch, time*2*hidden]
         
-        return self.relu(self.fc(out))         # [batch, out_dim]
+        return self.relu(self.norm(self.fc(out)))  # [batch, out_dim]
 
     @classmethod
     def test_shapes(cls, mfcc_loader, input_size=40, time_steps=94):

@@ -6,7 +6,8 @@ from torchvision.models import alexnet, AlexNet_Weights
 class CNN(nn.Module):
     """Spectrogram encoder -> 256-d feature vector (paper section III.B.a)."""
 
-    def __init__(self, out_dim=256):
+    def __init__(self, out_dim=256, norm=None):
+        """norm: None (paper), "batch" (BatchNorm) or "group" (GroupNorm + LayerNorm, per clip)."""
         super().__init__()
 
         # The paper describes these five convolution layers and filter counts.
@@ -17,6 +18,25 @@ class CNN(nn.Module):
         self.conv4 = nn.Conv2d(384, 256, kernel_size=3, padding="same")
         self.conv5 = nn.Conv2d(256, 256, kernel_size=3, padding="same")
         self.relu = nn.ReLU()
+
+        # Enhancement (not in the paper): normalisation after each conv and before the final ReLU.
+        # Without it, about 2/3 of the 256 output features end up always 0 (dead ReLUs).
+        # "batch": averages over the batch; in evaluation it uses averages stored from the (augmented)
+        #          training clips, which held val accuracy back on clean clips.
+        # "group": every clip is normalised by itself, the same in training and evaluation.
+        # Off = nn.Identity (does nothing, has no weights), so old checkpoints still load.
+        if norm == "batch":
+            norm2d, norm_fc = nn.BatchNorm2d, nn.BatchNorm1d
+        elif norm == "group":
+            norm2d, norm_fc = (lambda channels: nn.GroupNorm(32, channels)), nn.LayerNorm
+        elif norm is None:
+            norm2d, norm_fc = (lambda channels: nn.Identity()), (lambda size: nn.Identity())
+        else:
+            raise ValueError(f'norm must be None, "batch" or "group", not {norm!r}')
+        # The names stay bn1... for every kind, so models saved with BatchNorm still load.
+        self.bn1, self.bn2, self.bn3 = norm2d(64), norm2d(192), norm2d(384)
+        self.bn4, self.bn5 = norm2d(256), norm2d(256)
+        self.bn_fc = norm_fc(out_dim)
 
         # The paper mentions max pooling, but does not specify its exact
         # size or where it is applied. These placements are assumptions.
@@ -31,14 +51,14 @@ class CNN(nn.Module):
         self.fc1 = nn.Linear(256 * 6 * 6, out_dim)
 
     def forward(self, x):
-        x = self.pool(self.relu(self.conv1(x)))
-        x = self.pool(self.relu(self.conv2(x)))
-        x = self.relu(self.conv3(x))
-        x = self.relu(self.conv4(x))
-        x = self.pool(self.relu(self.conv5(x)))
+        x = self.pool(self.relu(self.bn1(self.conv1(x))))
+        x = self.pool(self.relu(self.bn2(self.conv2(x))))
+        x = self.relu(self.bn3(self.conv3(x)))
+        x = self.relu(self.bn4(self.conv4(x)))
+        x = self.pool(self.relu(self.bn5(self.conv5(x))))
         x = self.adaptive_pool(x)
         x = torch.flatten(x, start_dim=1)
-        return self.relu(self.fc1(x))
+        return self.relu(self.bn_fc(self.fc1(x)))
 
     @classmethod
     def test_shapes(cls, spec_loader, n=4):
