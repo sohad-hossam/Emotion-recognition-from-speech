@@ -89,7 +89,8 @@ def run_epoch(model, loader, criterion, device, optimizer=None):
             all_preds.append(preds.cpu())
             all_labels.append(y.cpu())
 
-    model.speaker_acc = speaker_correct / count if train else None  # how often the actor was guessed, for the log
+    if train:
+        model.speaker_acc = speaker_correct / count  # how often the actor was guessed, for the log
     return total_loss / count, correct / count, torch.cat(all_preds), torch.cat(all_labels)
 
 
