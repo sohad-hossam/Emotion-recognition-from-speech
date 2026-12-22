@@ -1,0 +1,39 @@
+# ..._layerMix_w2vStatsPool (the laptop run) with its settings unchanged and one change:
+# GroupNorm (32 groups) + LayerNorm in the CNN and LayerNorm in the Bi-LSTM (as in ..._cnnGN_lstmLN)
+seed: 42
+batch_size: 32
+
+split:
+  by_speaker: true     # test actors are never heard in training
+
+model:
+  attention_pooling: true
+  use_dropout: true    # 0.5 between the Bi-LSTM layers, 0.1 on the features
+  use_alexnet: false
+  cnn_norm: group      # NEW: GroupNorm after each conv, LayerNorm before the CNN's final ReLU
+  lstm_layer_norm: true # NEW: LayerNorm before the Bi-LSTM's final ReLU
+  aux_loss_weight: 0.5 # CNN and Bi-LSTM also guess the emotion alone; their losses count half as much as the main one
+  lora:                # wav2vec2 is frozen, only the LoRA matrices are trained
+    r: 16
+    lora_alpha: 32
+    lora_dropout: 0.1
+    target_modules: [q_proj, k_proj, v_proj, out_proj, intermediate_dense, output_dense]
+  layer_mix: true          # learned weighted average of all 13 wav2vec2 layers
+  w2v_stats_pooling: true  # wav2vec2 vector is 1536 (mean + std), the attention gate grows with it
+
+augmentation:          # chance of each change per clip, drawn again every epoch
+  pitch_p: 0.5
+  speed_p: 0.5
+  noise_p: 0.3
+
+optimizer:
+  w2v_lr: 5e-4         # only the LoRA matrices
+  new_lr: 1e-4         # layers trained from scratch
+  weight_decay: 0.01
+  layer_mix_lr: 1e-2   # the 13 layer weights learn faster
+
+training:
+  num_epochs: 100      # maximum; early stopping usually ends the run sooner
+  patience: 8          # stop after this many epochs without a better val accuracy
+  lr_decay: true
+  mixed_precision: false
