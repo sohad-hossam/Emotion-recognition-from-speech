@@ -1,10 +1,10 @@
-# aug_epoch_lrdecay_bs32_p8_attnPooling_dropout_splitSpeaker_lora16all_branchLoss (best so far, test 0.707)
-# + speaker normalisation of the inputs (only change): the spectrogram and the MFCCs of every clip are normalised by
-# their actor's own mean and std (per frequency bin / MFCC coefficient), measured once on all clips of that actor
-# (SpeakerStats). The wav2vec2 waveform input is not changed.
+# aug_epoch_lrdecay_bs32_p8_attnPooling_dropout_splitSpeaker_lora16all_branchLoss (best so far, test 0.707) with its
+# own settings unchanged (dropout, augmentation 0.5 / 0.5 / 0.3, lr decay, patience 8) and three changes:
+# 1. layer mix: learned weighted average of all 13 wav2vec2 layers instead of only the last one (as in SUPERB)
+# 2. attentive statistics pooling: attention-weighted mean + std over the speech frames instead of a plain mean
+# 3. label smoothing 0.1
 seed: 42
 batch_size: 32
-speaker_norm: true     # NEW
 
 split:
   by_speaker: true     # test actors are never heard in training
@@ -19,6 +19,8 @@ model:
     lora_alpha: 32
     lora_dropout: 0.1
     target_modules: [q_proj, k_proj, v_proj, out_proj, intermediate_dense, output_dense]
+  layer_mix: true          # NEW
+  w2v_stats_pooling: true  # NEW: wav2vec2 vector is 1536 (mean + std), the attention gate grows with it
 
 augmentation:          # chance of each change per clip, drawn again every epoch
   pitch_p: 0.5
@@ -29,8 +31,11 @@ optimizer:
   w2v_lr: 5e-4         # only the LoRA matrices
   new_lr: 1e-4         # layers trained from scratch
   weight_decay: 0.01
+  layer_mix_lr: 1e-2   # NEW: the 13 layer weights learn faster, so the mix can move away from an equal average
 
 training:
   num_epochs: 100      # maximum; early stopping usually ends the run sooner
   patience: 8          # stop after this many epochs without a better val accuracy
   lr_decay: true
+  label_smoothing: 0.1 # NEW: targets about 92% for the label instead of 100% (CREMA-D labels are noisy)
+  mixed_precision: false # Kaggle GPUs do not support bfloat16 well; set true on the laptop
