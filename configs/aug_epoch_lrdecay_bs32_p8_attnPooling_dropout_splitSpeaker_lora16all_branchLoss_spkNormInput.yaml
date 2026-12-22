@@ -1,0 +1,36 @@
+# aug_epoch_lrdecay_bs32_p8_attnPooling_dropout_splitSpeaker_lora16all_branchLoss (best so far, test 0.707)
+# + speaker normalisation of the inputs (only change): the spectrogram and the MFCCs of every clip are normalised by
+# their actor's own mean and std (per frequency bin / MFCC coefficient), measured once on all clips of that actor
+# (SpeakerStats). The wav2vec2 waveform input is not changed.
+seed: 42
+batch_size: 32
+speaker_norm: true     # NEW
+
+split:
+  by_speaker: true     # test actors are never heard in training
+
+model:
+  attention_pooling: true
+  use_dropout: true    # 0.5 between the Bi-LSTM layers, 0.1 on the features
+  use_alexnet: false
+  aux_loss_weight: 0.5 # CNN and Bi-LSTM also guess the emotion alone; their losses count half as much as the main one
+  lora:                # wav2vec2 is frozen, only the LoRA matrices are trained
+    r: 16
+    lora_alpha: 32
+    lora_dropout: 0.1
+    target_modules: [q_proj, k_proj, v_proj, out_proj, intermediate_dense, output_dense]
+
+augmentation:          # chance of each change per clip, drawn again every epoch
+  pitch_p: 0.5
+  speed_p: 0.5
+  noise_p: 0.3
+
+optimizer:
+  w2v_lr: 5e-4         # only the LoRA matrices
+  new_lr: 1e-4         # layers trained from scratch
+  weight_decay: 0.01
+
+training:
+  num_epochs: 100      # maximum; early stopping usually ends the run sooner
+  patience: 8          # stop after this many epochs without a better val accuracy
+  lr_decay: true
