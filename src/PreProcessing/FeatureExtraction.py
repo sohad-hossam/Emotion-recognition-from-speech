@@ -6,7 +6,6 @@ import torch
 from torch.utils.data import DataLoader, TensorDataset
 
 from .MFCC import MFCC
-from .Prosody import Prosody
 from .Spectrogram import Spectrogram
 
 
@@ -17,13 +16,11 @@ def speech_length(waveform):
 
 
 class FeatureExtractor:
-    def __init__(self, batch_size=16, mfcc_n_fft=MFCC.N_FFT, mfcc_hop_length=MFCC.HOP_LENGTH, prosody=False,
-                 speaker_stats=None):
+    def __init__(self, batch_size=16, mfcc_n_fft=MFCC.N_FFT, mfcc_hop_length=MFCC.HOP_LENGTH, speaker_stats=None):
         self.batch_size = batch_size
         # speaker_stats: from SpeakerStats; every clip's spectrogram and MFCCs are then also normalised by its
         # actor's own mean and std. The clips must then carry their actor index (Dataset.WithActorIndex).
         self.speaker_stats = speaker_stats
-        self.prosody = prosody  # True: add the 5 prosody values to every MFCC frame (see Prosody)
         # MFCC window and hop, e.g. MFCC.LIBROSA_N_FFT / MFCC.LIBROSA_HOP_LENGTH for the original
         # setting, or MFCC.REPO_N_FFT / MFCC.REPO_HOP_LENGTH for the CA-MSER repo's.
         self.mfcc_n_fft = mfcc_n_fft
@@ -54,11 +51,10 @@ class FeatureExtractor:
         return out
 
     @staticmethod
-    def final_collate(batch, n_freq_bins=200, mfcc_n_fft=MFCC.N_FFT, mfcc_hop_length=MFCC.HOP_LENGTH, prosody=False,
+    def final_collate(batch, n_freq_bins=200, mfcc_n_fft=MFCC.N_FFT, mfcc_hop_length=MFCC.HOP_LENGTH,
                       speaker_stats=None):
-        """Returns (spectrogram, mfcc, waveform, label) for the SAME samples, + speaker if the clips carry one.
+        """Returns (spectrogram, mfcc, waveform, label) for the SAME samples, + actor index if the clips carry one.
 
-        prosody=True: 5 prosody values are added to the 40 MFCCs of every frame (Bi-LSTM input 45).
         speaker_stats: the clips carry their actor index (as the 3rd item); spectrogram and MFCC are normalised
         by that actor's statistics, and the index is not returned.
         """
@@ -87,9 +83,6 @@ class FeatureExtractor:
             mfcc = torch.stack([FeatureExtractor.speaker_normalise(
                 m, speaker_stats["mfcc_mean"][a], speaker_stats["mfcc_std"][a], MFCC.time_steps(mfcc_hop_length, n))
                 for m, a, n in zip(mfcc, actor_ids, lengths)])
-        if prosody:  # fixed scales, not standardised per clip (see Prosody)
-            extra = torch.stack([torch.from_numpy(Prosody.compute(w.numpy(), n)) for w, n in zip(waveforms, lengths)])
-            mfcc = torch.cat([mfcc, extra], dim=1)  # [B, 45, time]
         mfcc = mfcc.transpose(1, 2).contiguous()
 
         # Raw waveform -> wav2vec2 input [B, 48000]
@@ -97,7 +90,7 @@ class FeatureExtractor:
         wave = torch.stack([standardize(w, n, dims=0) for w, n in zip(waveforms, lengths)])
 
         y = torch.tensor(labels, dtype=torch.long)
-        speaker = [torch.tensor(speakers[0], dtype=torch.long)] if speakers else []  # only for speaker-adversarial training
+        speaker = [torch.tensor(speakers[0], dtype=torch.long)] if speakers else []  # only for speaker_norm_fused
         return spec, mfcc, wave, y, *speaker
 
     @staticmethod
@@ -114,7 +107,7 @@ class FeatureExtractor:
     def collate_fn(self, n_freq_bins, collate=None):
         """The collate function (default: compact_collate) with this extractor's settings filled in."""
         return partial(collate or FeatureExtractor.compact_collate, n_freq_bins=n_freq_bins,
-                       mfcc_n_fft=self.mfcc_n_fft, mfcc_hop_length=self.mfcc_hop_length, prosody=self.prosody,
+                       mfcc_n_fft=self.mfcc_n_fft, mfcc_hop_length=self.mfcc_hop_length,
                        speaker_stats=self.speaker_stats)
 
     def precompute(self, subset, n_freq_bins=200):

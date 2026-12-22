@@ -41,7 +41,7 @@ class AugmentedDataset(Dataset):
         voice_seed = None
         if isinstance(index, tuple):
             index, voice_seed = index
-        waveform, label, *speaker = self.base[index]  # speaker: only with WithSpeaker / WithActorIndex
+        waveform, label, *speaker = self.base[index]  # speaker: only with WithActorIndex
         if self.every_epoch:
             # New numbers on every read. PyTorch seeds each DataLoader worker differently.
             rng = np.random.default_rng(torch.randint(2**63 - 1, (1,)).item())

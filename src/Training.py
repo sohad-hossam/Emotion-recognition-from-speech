@@ -16,7 +16,6 @@ def set_seed(seed=42):
 
 set_seed()
 
-ADVERSARY_RAMP_EPOCHS = 5  # speaker-adversarial training: epochs until the gradient reversal reaches its full weight
 
 def build_optimizer(model, w2v_lr=1e-5, alex_net_lr=None, new_lr=1e-4, weight_decay=0.01, layer_mix_lr=None):
     """AdamW with two learning rates: small for pretrained wav2vec2, larger for the new layers.
@@ -85,39 +84,30 @@ def run_epoch(model, loader, criterion, device, optimizer=None, mixed_precision=
         return evaluate_speaker_norm(model, loader, criterion, device, mixed_precision)
     model.train(train)
     total_loss, correct, count = 0.0, 0, 0
-    speaker_correct = 0
     all_preds, all_labels = [], []
-    adversarial = model.speaker_adversarial is not None
 
     with torch.set_grad_enabled(train):
         for batch in loader:
             spec, mfcc, wave, y = FeatureExtractor.to_model_inputs(*batch[:4], device)
-            # Actor of each clip: only with WithSpeaker (speaker_adversarial) or WithActorIndex (speaker_norm_fused)
+            # Actor of each clip: only with WithActorIndex (speaker_norm_fused)
             speaker = torch.as_tensor(batch[4]).to(device) if len(batch) > 4 else None
             if model.speaker_norm_fused and speaker is None:
                 raise ValueError("speaker_norm_fused needs the actor of every clip (Dataset.WithActorIndex)")
 
-            # Extra losses, in training only: the CNN's and the Bi-LSTM's own guesses (aux_loss_weight) and the
-            # speaker classifier behind the gradient reversal (speaker_adversarial).
-            extra_losses = train and (model.aux_loss_weight > 0 or adversarial)
+            # Extra losses, in training only: the CNN's and the Bi-LSTM's own guesses (aux_loss_weight).
+            extra_losses = train and model.aux_loss_weight > 0
             with autocast(device, mixed_precision):  # forward pass and losses; backward runs outside
                 if extra_losses:
-                    logits, cnn_logits, lstm_logits, speaker_logits = model(spec, mfcc, wave, return_branches=True,
-                                                                            speaker=speaker)
+                    logits, cnn_logits, lstm_logits = model(spec, mfcc, wave, return_branches=True, speaker=speaker)
                 else:
                     logits = model(spec, mfcc, wave, speaker=speaker)
                 loss = criterion(logits, y)  # main guess only, so the logged loss stays comparable with other runs
 
                 if train:
                     total_loss_for_update = loss
-                    if extra_losses and model.aux_loss_weight > 0:
+                    if extra_losses:
                         total_loss_for_update = total_loss_for_update + model.aux_loss_weight * (
                             criterion(cnn_logits, y) + criterion(lstm_logits, y))
-                    if adversarial:
-                        # The reversal sits inside the model: this loss trains the speaker classifier to guess better,
-                        # and pushes the features to make guessing harder.
-                        total_loss_for_update = total_loss_for_update + criterion(speaker_logits, speaker)
-                        speaker_correct += (speaker_logits.argmax(dim=1) == speaker).sum().item()
             if train:
                 optimizer.zero_grad()
                 total_loss_for_update.backward()
@@ -130,8 +120,6 @@ def run_epoch(model, loader, criterion, device, optimizer=None, mixed_precision=
             all_preds.append(preds.cpu())
             all_labels.append(y.cpu())
 
-    if train:
-        model.speaker_acc = speaker_correct / count  # how often the actor was guessed, for the log
     return total_loss / count, correct / count, torch.cat(all_preds), torch.cat(all_labels)
 
 
@@ -158,18 +146,11 @@ def train(model, train_loader, val_loader, optimizer, criterion, device,
             scheduler.step(val_loss)
         print(f"Resumed from {checkpoint_path} | val loss {val_loss:.4f} acc {best_val_acc:.4f}")
     for epoch in range(1, num_epochs + 1):
-        if model.speaker_adversarial is not None:
-            # Gradient reversal strength: 0 in epoch 1 (the speaker classifier first learns to guess),
-            # then rising to the full weight by epoch ADVERSARY_RAMP_EPOCHS + 1, as in Ganin & Lempitsky's schedule.
-            model.adversary_scale = model.speaker_adversarial["weight"] * min(1.0, (epoch - 1) / ADVERSARY_RAMP_EPOCHS)
         train_loss, train_acc, _, _ = run_epoch(model, train_loader, criterion, device, optimizer, mixed_precision)
         val_loss, val_acc, _, _ = run_epoch(model, val_loader, criterion, device, mixed_precision=mixed_precision)
 
         print(f"Epoch {epoch:02d} | train loss {train_loss:.4f} acc {train_acc:.4f} "
               f"| val loss {val_loss:.4f} acc {val_acc:.4f}")
-        if model.speaker_adversarial is not None:
-            print(f"  speaker guessed {model.speaker_acc:.4f} of the time (chance {1 / model.speaker_adversarial['num_speakers']:.4f}), "
-                  f"reversal strength {model.adversary_scale:.2f}")
 
         if scheduler is not None:
             scheduler.step(val_loss)

@@ -57,26 +57,6 @@ def speaker_from_file(audio_file):
     return audio_file.stem.split("_")[0]
 
 
-class WithSpeaker(Dataset):
-    """The clips of `subset` (from datasetSplitting), each as (waveform, label, speaker index).
-
-    Speaker indices are 0..number of actors in the subset - 1. Needed for speaker-adversarial training.
-    """
-
-    def __init__(self, subset):
-        self.subset = subset
-        actors = [speaker_from_file(subset.dataset.files[i]) for i in subset.indices]
-        self.speakers = sorted(set(actors))
-        self.speaker_of = [self.speakers.index(a) for a in actors]
-
-    def __len__(self):
-        return len(self.subset)
-
-    def __getitem__(self, index):
-        waveform, label = self.subset[index]
-        return waveform, label, self.speaker_of[index]
-
-
 class WithActorIndex(Dataset):
     """The clips of `subset`, each as (waveform, label, actor index), where the index is the actor's position in
     `actors` (all actors of the corpus). Needed for speaker normalisation, in every split.

@@ -16,8 +16,7 @@ import torch
 import torch.nn as nn
 import yaml
 
-from src.Dataset import (datasetSplitting, ActorEmotionBatches, EMOTION_TO_LABEL, speaker_from_file, WithActorIndex,
-                         WithSpeaker)
+from src.Dataset import datasetSplitting, ActorEmotionBatches, EMOTION_TO_LABEL, speaker_from_file, WithActorIndex
 from src.Models.BaseLineModel import BaselineModel
 from src.PreProcessing.Augmentation import AugmentedDataset
 from src.PreProcessing.FeatureExtraction import FeatureExtractor
@@ -53,16 +52,8 @@ def run_experiment(config_path, resume=False, parentPath=""):
     WavesPreProcessing()  # prepares the 3-second clips; skips the ones that already exist
     train_dataset, val_dataset, test_dataset = datasetSplitting(**cfg.get("split", {}))  # random split by default
 
-    adversarial = cfg["model"].get("speaker_adversarial")
-    if adversarial:  # training clips also carry the actor
-        train_dataset = WithSpeaker(train_dataset)
-        if len(train_dataset.speakers) != adversarial["num_speakers"]:
-            raise ValueError(f"num_speakers is {adversarial['num_speakers']}, but training has {len(train_dataset.speakers)} actors")
-
     speaker_stats = None
     if cfg.get("speaker_norm"):  # spectrogram and MFCC are normalised by each actor's own statistics
-        if adversarial:
-            raise ValueError("speaker_norm and speaker_adversarial cannot be used together")
         speaker_stats = SpeakerStats.load_or_compute(train_dataset.dataset, DATA_DIR / "speaker_stats.pt")
         train_dataset, val_dataset, test_dataset = (WithActorIndex(d, speaker_stats["actors"])
                                                     for d in (train_dataset, val_dataset, test_dataset))
@@ -70,8 +61,8 @@ def run_experiment(config_path, resume=False, parentPath=""):
     augmentation = cfg.get("augmentation")
     train_batch_sampler = None
     if cfg["model"].get("speaker_norm_fused"):  # the fused features minus each actor's average (see BaselineModel)
-        if adversarial or speaker_stats is not None:
-            raise ValueError("speaker_norm_fused cannot be combined with speaker_adversarial or speaker_norm")
+        if speaker_stats is not None:
+            raise ValueError("speaker_norm_fused cannot be combined with speaker_norm")
         actors = sorted({speaker_from_file(f) for f in train_dataset.dataset.files})
         train_dataset, val_dataset, test_dataset = (WithActorIndex(d, actors)
                                                     for d in (train_dataset, val_dataset, test_dataset))
@@ -82,8 +73,7 @@ def run_experiment(config_path, resume=False, parentPath=""):
     if augmentation:  # training data only, new changes every epoch
         train_dataset = AugmentedDataset(train_dataset, every_epoch=True, **augmentation)
 
-    feature_extractor = FeatureExtractor(batch_size=cfg["batch_size"], prosody=cfg["model"].get("use_prosody", False),
-                                         speaker_stats=speaker_stats)
+    feature_extractor = FeatureExtractor(batch_size=cfg["batch_size"], speaker_stats=speaker_stats)
     model = BaselineModel(num_classes=len(EMOTION_TO_LABEL),
                           mfcc_time_steps=feature_extractor.mfcc_time_steps, **cfg["model"]).to(device)
     optimizer = build_optimizer(model, **cfg["optimizer"])
